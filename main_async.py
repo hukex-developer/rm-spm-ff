@@ -1,14 +1,15 @@
-import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, datetime, re, socket, asyncio
+import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, datetime, re, socket, asyncio, secrets
 from protobuf_decoder.protobuf_decoder import Parser
-from quart import Quart, request, jsonify
+from quart import Quart, request, jsonify, render_template_string, redirect, session
 import aiohttp
 import ssl
 from byte import *
 
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)  
+# Google OAuth & Admin Config
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '765938806916-qhmjk726vsvikrk0pnp06ivm5u5c7hmv.apps.googleusercontent.com')
+ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'xex4569020@gmail.com').lower()
 
-import sys
-import asyncio
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)  
 
 # Simple file logging
 def log(msg):
@@ -46,7 +47,58 @@ auto_spam_lock = asyncio.Lock()
 # Spam rotation lock
 spam_rotation_lock = asyncio.Lock()
 
-app = Quart(__name__)
+# ==================== USER MANAGEMENT ====================
+banned_users = set()        # set of banned Google email addresses
+approved_users = set()      # set of approved Google email addresses
+pending_approvals = {}      # email -> {name, picture, time}
+user_messages = {}          # email -> customized message from admin
+logged_in_users = {}        # email -> {name, picture, last_seen (ISO str)}
+
+def load_user_data():
+    global banned_users, approved_users, pending_approvals, user_messages, logged_in_users
+    try:
+        if os.path.exists('users.json'):
+            with open('users.json', 'r', encoding='utf-8') as f:
+                d = json.load(f)
+                banned_users = set(d.get('banned', []))
+                
+                old_approvals = d.get('approved', {})
+                if isinstance(old_approvals, list):
+                    approved_users = {email: {
+                        'access_expiry': None,
+                        'max_concurrent_targets': None,
+                        'max_targets_per_day': None,
+                        'max_duration_per_target': None,
+                        'daily_usage': {'date': '', 'count': 0}
+                    } for email in old_approvals}
+                else:
+                    approved_users = old_approvals
+                    
+                pending_approvals = d.get('pending', {})
+                user_messages = d.get('messages', {})
+                logged_in_users = d.get('logged_in', {})
+            log("💾 User database loaded successfully.")
+    except Exception as e:
+        log(f"⚠️ Error loading users.json: {e}")
+
+def save_user_data():
+    try:
+        with open('users.json', 'w', encoding='utf-8') as f:
+            # Note: approved_users is now directly dumped as dict
+            json.dump({
+                'banned': list(banned_users),
+                'approved': approved_users,
+                'pending': pending_approvals,
+                'messages': user_messages,
+                'logged_in': logged_in_users
+            }, f, indent=4)
+    except Exception as e:
+        log(f"⚠️ Error saving users.json: {e}")
+
+load_user_data()
+
+app = Quart(__name__, template_folder='website')
+app.secret_key = secrets.token_hex(32)
 
 # ==================== AUTO SPAM CHECKER (UID STATUS MONITOR) ====================
 
@@ -416,7 +468,7 @@ class SimpleAPI:
     def __init__(self):
         self.running = True
         
-    async def process_spam_command(self, target_id, duration_minutes=None):
+    async def process_spam_command(self, target_id, duration_minutes=None, client_id='unknown'):
         try:
             if not ChEck_Commande(target_id):
                 return {"status": "error", "message": "user_id Invalid"}
@@ -424,12 +476,13 @@ class SimpleAPI:
             async with active_spam_lock:
                 if target_id in active_spam_targets:
                     return {"status": "error", "message": f"Target {target_id} already active"}
-                    
+                
                 active_spam_targets[target_id] = {
                     'active': True,
                     'start_time': datetime.now(),
                     'duration': duration_minutes,
-                    'auto_mode': False
+                    'auto_mode': False,
+                    'added_by': client_id
                 }
             
             asyncio.create_task(spam_worker(target_id, duration_minutes))
@@ -441,7 +494,7 @@ class SimpleAPI:
         except Exception as e:
             return {"status": "error", "message": f"Error in handling the matter: {str(e)}"}
             
-    async def process_stop_command(self, target_id):
+    async def process_stop_command(self, target_id, client_id='unknown', is_admin=False):
         try:
             # First stop auto watcher if exists
             async with auto_spam_lock:
@@ -451,8 +504,13 @@ class SimpleAPI:
                     
             async with active_spam_lock:
                 if target_id in active_spam_targets:
+                    target_info = active_spam_targets[target_id]
+                    owner = target_info.get('added_by', 'unknown')
+                    if not is_admin and owner != client_id and owner != 'unknown':
+                        return {"status": "error", "message": "Permission denied: Target belongs to another user"}
+                        
                     del active_spam_targets[target_id]
-                    log(f"🛑 Spam stopped on target: {target_id}")
+                    log(f"🛑 Spam stopped on target: {target_id} by {client_id}")
                     return {"status": "success", "message": f"Spam stopped on {target_id}"}
                 else:
                     return {"status": "error", "message": f"Target {target_id} not found"}
@@ -551,6 +609,16 @@ async def spam_worker(target_id, duration_minutes=None):
             if target_id not in active_spam_targets:
                 log(f"🛑 Spam stopped on target: {target_id}")
                 break
+            
+            # Auto-stop check
+            info = active_spam_targets[target_id]
+            dur = info.get('duration')
+            if dur:
+                elapsed = (datetime.now() - info['start_time']).total_seconds()
+                if elapsed >= dur * 60:
+                    log(f"⏰ Duration reached for {target_id}. Auto-stopping.")
+                    del active_spam_targets[target_id]
+                    break
                 
         try:
             async with connected_clients_lock:
@@ -560,6 +628,7 @@ async def spam_worker(target_id, duration_minutes=None):
                     continue
                     
             await send_spam_from_all_accounts(target_id)
+            # Re-check status every few seconds or based on activity
             await asyncio.sleep(2.5)
         except Exception as e:
             log(f"⚠️ Spam error for {target_id}: {e}")
@@ -709,291 +778,7 @@ async def send_spam_from_all_accounts(target_id):
             log(f"📤 Sent {successful_sends} spam messages to {target_id}")
 
 # ==================== HOME ROUTE ====================
-
-@app.route('/')
-async def home():
-    return """
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>HUKEX BOT - Operations Dashboard</title>
-        <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
-        <style>
-            :root {
-                --bg-color: #0b0c10;
-                --card-bg: rgba(31, 40, 51, 0.4);
-                --card-border: rgba(69, 162, 158, 0.2);
-                --primary: #66fcf1;
-                --primary-glow: rgba(102, 252, 241, 0.4);
-                --secondary: #45a29e;
-                --text-main: #c5c6c7;
-                --text-light: #ffffff;
-                --danger: #ff4b4b;
-                --danger-glow: rgba(255, 75, 75, 0.4);
-                --success: #00ff88;
-                --success-glow: rgba(0, 255, 136, 0.4);
-            }
-            * { box-sizing: border-box; margin: 0; padding: 0; }
-            body {
-                font-family: 'Outfit', sans-serif;
-                background-color: var(--bg-color);
-                color: var(--text-main);
-                min-height: 100vh;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                padding: 40px 20px;
-                background-image: 
-                    radial-gradient(circle at 15% 50%, rgba(102, 252, 241, 0.05) 0%, transparent 50%),
-                    radial-gradient(circle at 85% 30%, rgba(69, 162, 158, 0.08) 0%, transparent 50%);
-            }
-            .container {
-                width: 100%;
-                max-width: 1000px;
-                animation: fadeIn 1s ease-out;
-            }
-            header { text-align: center; margin-bottom: 40px; }
-            h1 {
-                font-size: 3rem;
-                font-weight: 800;
-                color: var(--text-light);
-                text-transform: uppercase;
-                letter-spacing: 2px;
-                text-shadow: 0 0 20px var(--primary-glow);
-                margin-bottom: 10px;
-            }
-            p.subtitle {
-                font-size: 1.1rem; color: var(--secondary); letter-spacing: 1px;
-            }
-            .glass-panel {
-                background: var(--card-bg);
-                backdrop-filter: blur(12px);
-                -webkit-backdrop-filter: blur(12px);
-                border: 1px solid var(--card-border);
-                border-radius: 20px;
-                padding: 30px;
-                box-shadow: 0 15px 35px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.1);
-                margin-bottom: 30px;
-                transition: transform 0.3s ease, box-shadow 0.3s ease;
-            }
-            .glass-panel:hover {
-                box-shadow: 0 20px 40px rgba(0,0,0,0.4), 0 0 20px var(--primary-glow);
-                transform: translateY(-2px);
-            }
-            .metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; }
-            .metric-card {
-                background: rgba(0,0,0,0.2);
-                border: 1px solid rgba(255,255,255,0.05);
-                border-radius: 15px;
-                padding: 20px; text-align: center; position: relative; overflow: hidden;
-            }
-            .metric-value {
-                font-size: 2.5rem; font-weight: 600; color: var(--text-light);
-                margin: 10px 0; transition: all 0.3s ease;
-            }
-            .metric-label { font-size: 0.9rem; text-transform: uppercase; letter-spacing: 1px; color: var(--secondary); }
-            .pulse {
-                position: absolute; top: 15px; right: 15px; width: 10px; height: 10px;
-                background-color: var(--success); border-radius: 50%;
-                box-shadow: 0 0 10px var(--success);
-                animation: pulse-anim 2s infinite cubic-bezier(0.66, 0, 0, 1);
-            }
-            .input-group { display: flex; gap: 15px; margin-bottom: 30px; }
-            input[type="text"] {
-                flex: 1; background: rgba(0,0,0,0.3); border: 1px solid var(--card-border);
-                color: var(--text-light); padding: 15px 20px; border-radius: 10px;
-                font-size: 1rem; font-family: 'Outfit', sans-serif; outline: none; transition: all 0.3s ease;
-            }
-            input[type="text"]:focus { border-color: var(--primary); box-shadow: 0 0 15px var(--primary-glow); }
-            .btn {
-                padding: 15px 30px; background: transparent; color: var(--primary);
-                font-family: 'Outfit', sans-serif; font-size: 1rem; font-weight: 600;
-                text-transform: uppercase; letter-spacing: 1px;
-                border: 1px solid var(--primary); border-radius: 10px; cursor: pointer;
-                transition: all 0.3s ease; position: relative; overflow: hidden;
-            }
-            .btn::before {
-                content: ''; position: absolute; top:-10px; left:-100%; width:50%; height:120%;
-                background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
-                transform: skewX(-20deg); transition: all 0.5s ease;
-            }
-            .btn:hover::before { left: 150%; }
-            .btn:hover { background: var(--primary); color: var(--bg-color); box-shadow: 0 0 20px var(--primary-glow); }
-            .btn-danger { color: var(--danger); border-color: var(--danger); }
-            .btn-danger:hover { background: var(--danger); color: #fff; box-shadow: 0 0 20px var(--danger-glow); }
-            .target-list { max-height: 400px; overflow-y: auto; padding-right: 10px; }
-            .target-list::-webkit-scrollbar { width: 6px; }
-            .target-list::-webkit-scrollbar-track { background: rgba(0,0,0,0.1); border-radius: 10px; }
-            .target-list::-webkit-scrollbar-thumb { background: var(--secondary); border-radius: 10px; }
-            .target-item {
-                background: rgba(0,0,0,0.2); border-left: 4px solid var(--primary);
-                padding: 15px 20px; margin-bottom: 15px; border-radius: 8px;
-                display: flex; justify-content: space-between; align-items: center;
-                transition: all 0.3s ease; animation: slideIn 0.5s ease-out forwards;
-            }
-            .target-item:hover { background: rgba(0,0,0,0.4); transform: translateX(5px); box-shadow: 0 5px 15px rgba(0,0,0,0.2); }
-            .target-item.active { border-left-color: var(--success); }
-            .target-item.active .status-dot { background: var(--success); box-shadow: 0 0 10px var(--success-glow); }
-            .target-item.inactive { border-left-color: var(--danger); }
-            .target-item.inactive .status-dot { background: var(--danger); box-shadow: 0 0 10px var(--danger-glow); }
-            .uid-tag { font-size: 1.2rem; font-weight: 600; color: var(--text-light); display: flex; align-items: center; gap: 10px; }
-            .status-dot { width: 12px; height: 12px; border-radius: 50%; }
-            
-            @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-            @keyframes slideIn { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: translateX(0); } }
-            @keyframes pulse-anim { to { box-shadow: 0 0 0 15px rgba(0, 255, 136, 0); } }
-        </style>
-    </head>
-    <body>
-        <div class="container">
-            <header>
-                <h1>HUKEX BOT</h1>
-                <p class="subtitle">ADVANCED SPAM OPERATIONS DASHBOARD</p>
-            </header>
-
-            <div class="glass-panel metrics-grid">
-                <div class="metric-card">
-                    <div class="pulse"></div>
-                    <div class="metric-label">Memory Usage</div>
-                    <div class="metric-value" id="memoryUsage">--%</div>
-                </div>
-                <div class="metric-card">
-                    <div class="metric-label">CPU Load</div>
-                    <div class="metric-value" id="cpuUsage">--%</div>
-                </div>
-                <div class="metric-card">
-                    <div class="metric-label">Active Bots</div>
-                    <div class="metric-value" style="color: var(--primary);" id="connectionsCount">--</div>
-                </div>
-                <div class="metric-card">
-                    <div class="metric-label">Total Targets Active</div>
-                    <div class="metric-value" style="color: var(--success);" id="totalTargets">--</div>
-                </div>
-            </div>
-
-            <div class="glass-panel">
-                <div class="input-group">
-                    <input type="text" id="newTargetId" placeholder="Enter Target UID (or multiple separated by comma)..." autocomplete="off">
-                    <button class="btn" onclick="addTarget()">Deploy Spam</button>
-                    <button class="btn btn-danger" onclick="stopAll()">Halt All</button>
-                </div>
-                
-                <h3 style="color: var(--text-light); margin-bottom: 20px; font-weight: 400; letter-spacing: 1px; border-bottom: 1px solid var(--card-border); padding-bottom: 10px;">ACTIVE OPERATIONS</h3>
-                <div class="target-list" id="targetList">
-                    <!-- Dynamic targets -->
-                </div>
-            </div>
-        </div>
-
-        <script>
-            function updateTargets() {
-                fetch('/api/targets')
-                    .then(r => r.json())
-                    .then(d => {
-                        const list = document.getElementById('targetList');
-                        // Update Total Targets counter
-                        const totalTargets = d.targets ? d.targets.length : 0;
-                        const el = document.getElementById('totalTargets');
-                        const current = parseInt(el.textContent.replace(/,/g, '')) || 0;
-                        if(current !== totalTargets) animateValue(el, current, totalTargets, 1000);
-
-                        if(!d.targets || d.targets.length === 0) {
-                            list.innerHTML = '<p style="text-align:center; color: var(--secondary); padding: 20px; font-style: italic;">No active operations. Awaiting target coordinates...</p>';
-                            return;
-                        }
-                        
-                        // Sort newest first
-                        d.targets.sort((a, b) => {
-                            let tA = a.start_time ? new Date(a.start_time).getTime() : 0;
-                            let tB = b.start_time ? new Date(b.start_time).getTime() : 0;
-                            return tB - tA;
-                        });
-
-                        list.innerHTML = d.targets.map(t => {
-                            let uptimeStr = "--";
-                            if(t.start_time) {
-                                const diff = Math.floor((new Date() - new Date(t.start_time))/1000);
-                                if(diff < 60) uptimeStr = diff + "s";
-                                else if(diff < 3600) uptimeStr = Math.floor(diff/60) + "m " + (diff%60) + "s";
-                                else uptimeStr = Math.floor(diff/3600) + "h " + Math.floor((diff%3600)/60) + "m";
-                            }
-                            
-                            return `
-                            <div class="target-item ${t.status === 'active' ? 'active' : 'inactive'}">
-                                <span class="uid-tag">
-                                    <div class="status-dot tooltip" title="${t.status}"></div>
-                                    UID: ${t.uid}
-                                </span>
-                                <div style="display: flex; align-items: center; gap: 20px;">
-                                    <span style="color: var(--primary); font-family: 'Outfit', monospace; font-size: 0.95rem;">⏱️ ${uptimeStr}</span>
-                                    <button class="btn ${t.status === 'active' ? 'btn-danger' : ''}" 
-                                        style="padding: 8px 20px; font-size: 0.8rem; border-radius: 8px;"
-                                        onclick="fetch('/${t.status === 'active' ? 'stop' : 'spam'}?user_id=${t.uid}').then(updateTargets)">
-                                        ${t.status === 'active' ? 'HALT' : 'RESUME'}
-                                    </button>
-                                </div>
-                            </div>
-                        `}).join('');
-                    }).catch(console.error);
-            }
-            
-            function addTarget() {
-                const uid = document.getElementById('newTargetId').value.trim();
-                if (!uid) return;
-                fetch('/spam?user_id=' + uid).then(updateTargets);
-                document.getElementById('newTargetId').value = '';
-            }
-            
-            // Allow Enter key to trigger Deploy Spam
-            document.getElementById('newTargetId').addEventListener('keypress', function (e) {
-                if (e.key === 'Enter') addTarget();
-            });
-
-            function stopAll() {
-                fetch('/api/targets')
-                    .then(r => r.json())
-                    .then(d => {
-                        if(d.targets){
-                            const activeTargets = d.targets.filter(t => t.status === 'active');
-                            Promise.all(activeTargets.map(t => fetch('/stop?user_id=' + t.uid)))
-                                .then(updateTargets);
-                        }
-                    });
-            }
-
-            function updateMetrics() {
-                fetch('/api/metrics')
-                    .then(r => r.json())
-                    .then(d => {
-                        document.getElementById('memoryUsage').textContent = d.metrics.memory_usage + '%';
-                        document.getElementById('cpuUsage').textContent = d.metrics.cpu_usage + '%';
-                        document.getElementById('connectionsCount').textContent = d.metrics.active_connections;
-                    }).catch(console.error);
-            }
-            
-            function animateValue(obj, start, end, duration) {
-                let startTimestamp = null;
-                const step = (timestamp) => {
-                    if (!startTimestamp) startTimestamp = timestamp;
-                    const progress = Math.min((timestamp - startTimestamp) / duration, 1);
-                    obj.textContent = Math.floor(progress * (end - start) + start).toLocaleString();
-                    if (progress < 1) window.requestAnimationFrame(step);
-                };
-                window.requestAnimationFrame(step);
-            }
-
-            // Initialization
-            document.addEventListener("DOMContentLoaded", () => {
-                updateTargets(); 
-                updateMetrics();
-                setInterval(() => { updateTargets(); updateMetrics(); }, 3000);
-            });
-        </script>
-    </body>
-    </html>
-    """
+# Rendered dynamically from templates/index.html
 
 # ==================== QUART API ROUTES ====================
 
@@ -1001,23 +786,256 @@ api = SimpleAPI()
 
 @app.route('/spam', methods=['GET'])
 async def start_spam():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized: Please log in"})
+        
+    client_id = user.get('email')
     target_id = request.args.get('user_id')
     duration = request.args.get('duration', type=int)
+    is_admin = (client_id.lower() == ADMIN_EMAIL)
     
     if not target_id:
         return jsonify({"status": "error", "message": "Please enter user_id"})
+        
+    # Apply Limits Enforcement
+    if not is_admin:
+        limits = approved_users.get(client_id, {})
+        
+        mx_dur = limits.get('max_duration_per_target')
+        if mx_dur is not None:
+            if not duration:
+                return jsonify({"status": "error", "message": f"Duration block: You MUST specify a duration. Limit: {mx_dur}min"})
+            if duration > mx_dur:
+                return jsonify({"status": "error", "message": f"Duration block: Your max allowed time is {mx_dur} minutes."})
+                
+        mx_conc = limits.get('max_concurrent_targets')
+        if mx_conc is not None:
+            active_count = sum(1 for t in active_spam_targets.values() if t.get('added_by') == client_id)
+            if active_count >= mx_conc:
+                return jsonify({"status": "error", "message": f"Concurrency block: Already running {active_count}/{mx_conc} targets."})
+                
+        mx_daily = limits.get('max_targets_per_day')
+        if mx_daily is not None:
+            daily_usg = limits.get('daily_usage', {'date': '', 'count': 0})
+            today_str = datetime.now().strftime('%Y-%m-%d')
+            if daily_usg['date'] != today_str:
+                daily_usg = {'date': today_str, 'count': 0}
+            if daily_usg['count'] >= mx_daily:
+                return jsonify({"status": "error", "message": f"Quota block: Daily limit of {mx_daily} targets reached."})
+                
+            daily_usg['count'] += 1
+            limits['daily_usage'] = daily_usg
+            approved_users[client_id] = limits
+            save_user_data()
     
     target_ids = [uid.strip() for uid in target_id.split(',') if uid.strip()]
     first_uid = target_ids[0] if target_ids else None
     
     if first_uid:
-        result = await api.process_spam_command(first_uid, duration)
+        result = await api.process_spam_command(first_uid, duration, client_id)
         return jsonify({"status": "success", "result": result})
     else:
         return jsonify({"status": "error", "message": "Please enter user_id"})
 
+from quart import render_template
+
+@app.route('/')
+async def home():
+    user = session.get('user')
+    is_admin = False
+    banned = request.args.get('banned')
+    if user:
+        email = user.get('email', '').lower()
+        if email in banned_users:
+            return await render_template('index.html', user=None, is_admin=False,
+                google_client_id=GOOGLE_CLIENT_ID, banned=True)
+        
+        is_admin = (email == ADMIN_EMAIL)
+        # Fetch limits and access_expiry for current user to pass to template
+        limits = approved_users.get(email, {})
+        access_expiry = limits.get('access_expiry')
+        
+        if not is_admin and email not in approved_users:
+            return redirect('/waiting')
+            
+        return await render_template('index.html', user=user, is_admin=is_admin,
+            google_client_id=GOOGLE_CLIENT_ID, banned=False, 
+            pending=(email not in approved_users and not is_admin),
+            access_expiry=access_expiry)
+            
+    return await render_template('index.html', user=user, is_admin=is_admin,
+        google_client_id=GOOGLE_CLIENT_ID, banned=(banned == '1'))
+
+@app.route('/waiting')
+async def waiting_room():
+    user = session.get('user')
+    if not user:
+        return redirect('/')
+    
+    email = user.get('email', '').lower()
+    if email == ADMIN_EMAIL or email in approved_users:
+        return redirect('/')
+        
+    # Get custom message if any
+    msg = user_messages.get(email, "An administrator must manually authorize your terminal before you can access the HUKEX network.")
+    is_rejected = email not in pending_approvals and email not in approved_users
+        
+    return await render_template_string("""
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>HUKEX - ACCESS PENDING</title>
+        <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@700;900&display=swap" rel="stylesheet">
+        <style>
+            :root {
+                --bg: #020408;
+                --primary: #00ff41;
+                --warn: #ffb400;
+                --danger: #ff003c;
+                --font: 'Share Tech Mono', monospace;
+            }
+            body { 
+                background: var(--bg); 
+                color: var(--primary); 
+                font-family: var(--font);
+                display: flex; align-items: center; justify-content: center;
+                height: 100vh; margin: 0; text-align: center;
+                flex-direction: column;
+            }
+            .panel {
+                border: 1px solid var(--primary);
+                padding: 40px;
+                background: rgba(0, 255, 65, 0.05);
+                box-shadow: 0 0 30px rgba(0, 255, 65, 0.1);
+                max-width: 500px;
+                position: relative;
+            }
+            .panel.rejected { border-color: var(--danger); box-shadow: 0 0 30px rgba(255, 0, 60, 0.1); }
+            
+            h1 { font-family: 'Orbitron'; font-size: 1.5rem; margin-bottom: 20px; color: var(--warn); }
+            h1.rejected { color: var(--danger); }
+            
+            p { margin-bottom: 30px; line-height: 1.6; letter-spacing: 1px;}
+            .btn { 
+                padding: 10px 20px; border: 1px solid var(--primary); 
+                color: var(--primary); text-decoration: none; display: inline-block;
+                transition: all 0.3s; font-size: 0.8rem; letter-spacing: 2px;
+            }
+            .btn:hover { background: var(--primary); color: #000; }
+            .msg-box { 
+                background: rgba(255,255,255,0.03); padding: 15px; border-left: 2px solid var(--warn); 
+                margin-bottom: 25px; text-align: left; font-size: 0.9rem;
+            }
+            .panel.rejected .msg-box { border-left-color: var(--danger); }
+        </style>
+        <script>
+            // Auto reload check
+            setInterval(() => {
+                fetch('/api/status').then(r => r.json()).then(d => {
+                    location.reload();
+                });
+            }, 10000);
+        </script>
+    </head>
+    <body>
+        <div class="panel {{ 'rejected' if is_rejected else '' }}">
+            <h1 class="{{ 'rejected' if is_rejected else '' }}">{{ 'ACCESS DENIED' if is_rejected else 'ACCESS PENDING' }}</h1>
+            <p>Identity: <span style="color:#fff">{{ email }}</span></p>
+            
+            <div class="msg-box">
+                <span style="color:var(--warn); font-size:0.7rem; display:block; margin-bottom:5px;">ADMIN MESSAGE:</span>
+                {{ msg }}
+            </div>
+
+            {% if is_rejected %}
+            <div style="margin-bottom: 25px;">
+                <p style="font-size:0.75rem; color:var(--warn); margin-bottom:15px;">To appeal this decision or provide credentials, contact the HUKEX lead:</p>
+                <a href="https://wa.me/8801907540642" target="_blank" class="btn" style="border-color:#25d366; color:#25d366;">
+                    <span>&#x2706;</span> CONTACT VIA WHATSAPP
+                </a>
+            </div>
+            {% else %}
+            <p style="font-size:0.7rem; color:var(--text-dim)">Verification in progress. Terminal will auto-refresh upon authorization.</p>
+            {% endif %}
+
+            <a href="/logout" class="btn">LOGOUT / DISCONNECT</a>
+        </div>
+    </body>
+    </html>
+    """, email=email, msg=msg, is_rejected=is_rejected)
+
+@app.route('/admin')
+async def admin_panel():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return "<h1 style='color:red; text-align:center; margin-top:50px;'>ACCESS DENIED: Administrator Privileges Required.</h1>"
+    return await render_template('admin.html')
+
+@app.route('/google_login', methods=['POST'])
+async def google_login():
+    form = await request.form
+    token = form.get('credential')
+    try:
+        user_info = jwt.decode(token, options={"verify_signature": False})
+        email = user_info.get('email', '').lower()
+        if email in banned_users:
+            return redirect('/?banned=1')
+            
+        limits = approved_users.get(email, {})
+        expiry_str = limits.get('access_expiry')
+        if expiry_str:
+            try:
+                expiry_dt = datetime.fromisoformat(expiry_str)
+                if datetime.now() > expiry_dt:
+                    if email in approved_users:
+                        del approved_users[email]
+                    user_messages[email] = "Your temporary access period has expired. Please contact the administrator."
+                    save_user_data()
+            except: pass
+            
+        session['user'] = {
+            'email': email,
+            'name': user_info.get('name'),
+            'picture': user_info.get('picture')
+        }
+        
+        # Handle approval queue
+        if email != ADMIN_EMAIL and email not in approved_users:
+            pending_approvals[email] = {
+                'name': user_info.get('name'),
+                'picture': user_info.get('picture'),
+                'time': datetime.now().isoformat()
+            }
+            log(f"🕒 Access request logged: {email}")
+            
+        # Always update registry for "who registered" tracking
+        logged_in_users[email] = {
+            'name': user_info.get('name'),
+            'picture': user_info.get('picture'),
+            'last_seen': datetime.now().isoformat()
+        }
+        log(f"🔑 Registry updated: {email}")
+        save_user_data()
+    except Exception as e:
+        log(f"⚠️ Google Login Error: {e}")
+    return redirect('/')
+
+@app.route('/logout')
+async def logout():
+    session.clear()
+    return redirect('/')
+
 @app.route('/stop', methods=['GET'])
 async def stop_spam():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized: Please log in"})
+        
+    client_id = user.get('email')
+    is_admin = (client_id.lower() == ADMIN_EMAIL)
     target_id = request.args.get('user_id')
     
     if not target_id:
@@ -1027,7 +1045,7 @@ async def stop_spam():
     first_uid = target_ids[0] if target_ids else None
     
     if first_uid:
-        result = await api.process_stop_command(first_uid)
+        result = await api.process_stop_command(first_uid, client_id, is_admin)
         return jsonify({"status": "success", "result": result})
     else:
         return jsonify({"status": "error", "message": "Please enter user_id"})
@@ -1092,15 +1110,32 @@ async def get_accounts():
 
 @app.route('/api/targets', methods=['GET'])
 async def get_targets():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized", "targets": []})
+        
+    client_id = user.get('email')
+    is_admin = (client_id.lower() == ADMIN_EMAIL)
+    
     try:
         async with active_spam_lock:
             targets_data = []
             for target_id, target_info in active_spam_targets.items():
-                targets_data.append({
-                    'uid': target_id,
-                    'status': 'active' if target_info['active'] else 'stopped',
-                    'start_time': target_info['start_time'].isoformat() if 'start_time' in target_info else None
-                })
+                owner = target_info.get('added_by', 'unknown')
+                if is_admin or owner == client_id:
+                    remaining = None
+                    dur = target_info.get('duration')
+                    if dur and 'start_time' in target_info:
+                        elapsed = (datetime.now() - target_info['start_time']).total_seconds()
+                        remaining = max(0, int(dur * 60 - elapsed))
+                    targets_data.append({
+                        'uid': target_id,
+                        'status': 'active' if target_info['active'] else 'stopped',
+                        'start_time': target_info['start_time'].isoformat() if 'start_time' in target_info else None,
+                        'added_by': owner if is_admin else None,
+                        'duration': dur,
+                        'remaining_seconds': remaining
+                    })
         
         return jsonify({"status": "success", "targets": targets_data})
         
@@ -1140,6 +1175,195 @@ async def get_metrics():
         
     except Exception as e:
         return jsonify({"status": "error", "message": f"Error: {str(e)}"})
+
+@app.route('/api/users', methods=['GET'])
+async def get_users():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    users_list = []
+    for email, info in logged_in_users.items():
+        status = "PENDING"
+        if email.lower() == ADMIN_EMAIL: status = "ADMIN"
+        elif email in banned_users: status = "BANNED"
+        elif email in approved_users: status = "APPROVED"
+        elif email not in pending_approvals: status = "REJECTED"
+        
+        usr_limits = approved_users.get(email, {}) if status == "APPROVED" else {}
+        access_expiry = usr_limits.get('access_expiry')
+        
+        users_list.append({
+            'email': email,
+            'name': info.get('name', ''),
+            'picture': info.get('picture', ''),
+            'last_seen': info.get('last_seen', ''),
+            'banned': email in banned_users,
+            'status': status,
+            'access_expiry': access_expiry
+        })
+    return jsonify({"status": "success", "users": users_list})
+
+@app.route('/api/ban', methods=['POST'])
+async def ban_user():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    target_email = (data or {}).get('email', '').lower()
+    if not target_email:
+        return jsonify({"status": "error", "message": "Email required"})
+    if target_email == ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Cannot ban admin"})
+    banned_users.add(target_email)
+    save_user_data()
+    log(f"🚫 User banned by admin: {target_email}")
+    return jsonify({"status": "success", "message": f"{target_email} banned"})
+
+@app.route('/api/unban', methods=['POST'])
+async def unban_user():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    target_email = (data or {}).get('email', '').lower()
+    if target_email in banned_users:
+        banned_users.remove(target_email)
+        save_user_data()
+        log(f"✅ User unbanned by admin: {target_email}")
+    return jsonify({"status": "success", "message": f"{target_email} unbanned"})
+
+@app.route('/api/approvals', methods=['GET'])
+async def get_approvals():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    
+    apps = []
+    for email, info in pending_approvals.items():
+        apps.append({
+            'email': email,
+            'name': info.get('name', ''),
+            'picture': info.get('picture', ''),
+            'time': info.get('time', '')
+        })
+    return jsonify({"status": "success", "approvals": apps})
+
+@app.route('/api/approve', methods=['POST'])
+async def approve_user():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    email = (data or {}).get('email', '').lower()
+    msg = (data or {}).get('message', '')
+    
+    if email in pending_approvals:
+        info = pending_approvals.pop(email)
+        
+        limits = {
+            'access_expiry': data.get('access_expiry'),
+            'max_concurrent_targets': data.get('max_concurrent_targets'),
+            'max_targets_per_day': data.get('max_targets_per_day'),
+            'max_duration_per_target': data.get('max_duration_per_target'),
+            'daily_usage': {'date': '', 'count': 0}
+        }
+        
+        # Convert empty strings to None and parse ints
+        for k in ['max_concurrent_targets', 'max_targets_per_day', 'max_duration_per_target']:
+            if limits[k] == '': limits[k] = None
+            if limits[k] is not None:
+                try: limits[k] = int(limits[k])
+                except: limits[k] = None
+        if not limits['access_expiry']: limits['access_expiry'] = None
+                
+        approved_users[email] = limits
+        
+        if msg:
+            user_messages[email] = msg
+        # Also add to logged_in_users if not there
+        logged_in_users[email] = {
+            'name': info['name'],
+            'picture': info['picture'],
+            'last_seen': datetime.now().isoformat()
+        }
+        save_user_data()
+        log(f"✅ User approved by admin: {email}")
+        return jsonify({"status": "success"})
+    return jsonify({"status": "error", "message": "User not in pending list"})
+
+@app.route('/api/reject', methods=['POST'])
+async def reject_user():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    email = (data or {}).get('email', '').lower()
+    msg = (data or {}).get('message', 'Access denied by administrator.')
+    
+    if email in pending_approvals:
+        pending_approvals.pop(email)
+        user_messages[email] = msg
+        save_user_data()
+        log(f"❌ Access request rejected: {email}. Message: {msg}")
+        return jsonify({"status": "success"})
+    return jsonify({"status": "error", "message": "User not in pending list"})
+
+@app.route('/api/update_limits', methods=['POST'])
+async def update_limits():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    target_email = (data or {}).get('email', '').lower()
+    if not target_email:
+        return jsonify({"status": "error"})
+        
+    if target_email not in approved_users:
+        approved_users[target_email] = {
+            'access_expiry': None, 'max_concurrent_targets': None,
+            'max_targets_per_day': None, 'max_duration_per_target': None,
+            'daily_usage': {'date': '', 'count': 0}
+        }
+        
+    limits = approved_users[target_email]
+    
+    for key in ['access_expiry', 'max_concurrent_targets', 'max_targets_per_day', 'max_duration_per_target']:
+        if key in data:
+            val = data[key]
+            if val == '': val = None
+            if key != 'access_expiry' and val is not None:
+                try: val = int(val)
+                except: val = None
+            limits[key] = val
+            
+    approved_users[target_email] = limits
+    save_user_data()
+    return jsonify({"status": "success", "message": "Limits updated."})
+    
+@app.route('/api/edit_duration', methods=['POST'])
+async def edit_duration():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized"}), 401
+    data = await request.get_json()
+    target_uid = (data or {}).get('uid', '').strip()
+    new_duration = (data or {}).get('duration')  # minutes, None = unlimited
+    client_id = user.get('email', '').lower()
+    is_admin = (client_id == ADMIN_EMAIL)
+    try:
+        new_duration = int(new_duration) if new_duration is not None else None
+    except (TypeError, ValueError):
+        return jsonify({"status": "error", "message": "Invalid duration"})
+    async with active_spam_lock:
+        if target_uid not in active_spam_targets:
+            return jsonify({"status": "error", "message": "Target not found"})
+        info = active_spam_targets[target_uid]
+        if not is_admin and info.get('added_by') != client_id:
+            return jsonify({"status": "error", "message": "Permission denied"})
+        info['duration'] = new_duration
+        info['start_time'] = datetime.now()  # reset timer from now
+    log(f"✏️ Duration updated for {target_uid}: {new_duration} min by {client_id}")
+    return jsonify({"status": "success", "message": f"Duration set to {new_duration} min"})
 
 # ==================== BACKGROUND TASKS ====================
 

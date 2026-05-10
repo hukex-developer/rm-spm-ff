@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HUKEX - ADMIN CONTROL</title>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap"
+        rel="stylesheet">
+    <style>
+        :root {
+            --bg: #020408;
+            --primary: #00ff41;
+            --danger: #ff003c;
+            --primary2: #00e5cc;
+            --panel: rgba(0, 255, 65, 0.04);
+            --border: rgba(0, 255, 65, 0.18);
+            --text: #b0ffb8;
+            --text-dim: #4a7a4f;
+            --font: 'Share Tech Mono', monospace;
+            --font-h: 'Orbitron', sans-serif;
+        }
+
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        #matrix-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            opacity: 0.14;
+            pointer-events: none;
+        }
+
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            pointer-events: none;
+            background: repeating-linear-gradient(0deg, transparent, transparent 2px,
+                    rgba(0, 0, 0, 0.12) 2px, rgba(0, 0, 0, 0.12) 4px);
+        }
+
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            pointer-events: none;
+            background: radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.65) 100%);
+        }
+
+        body {
+            font-family: var(--font);
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            padding: 40px;
+            position: relative;
+            overflow-x: hidden;
+        }
+
+        .page-wrap {
+            position: relative;
+            z-index: 10;
+            max-width: 1000px;
+            margin: 0 auto;
+            animation: fadeIn 0.5s ease-out;
+        }
+
+        /* ── HEADER ───── */
+        .admin-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 40px;
+            padding-bottom: 20px;
+            border-bottom: 1px solid var(--border);
+            position: relative;
+        }
+
+        .admin-header::after {
+            content: '';
+            position: absolute;
+            bottom: -1px;
+            left: 0;
+            width: 30%;
+            height: 1px;
+            background: var(--danger);
+            box-shadow: 0 0 12px var(--danger);
+        }
+
+        h1 {
+            font-family: var(--font-h);
+            font-size: 1.4rem;
+            font-weight: 900;
+            color: var(--danger);
+            letter-spacing: 4px;
+            text-shadow: 0 0 15px rgba(255, 0, 60, 0.6);
+            animation: glitch-red 5s infinite;
+        }
+
+        .breadcrumb {
+            font-size: 0.7rem;
+            color: var(--text-dim);
+            letter-spacing: 2px;
+            margin-top: 6px;
+        }
+
+        .breadcrumb span {
+            color: var(--primary);
+        }
+
+        .back-btn {
+            padding: 10px 22px;
+            background: transparent;
+            border: 1px solid var(--primary2);
+            color: var(--primary2);
+            border-radius: 3px;
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.78rem;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            text-decoration: none;
+            transition: all 0.25s;
+            box-shadow: 0 0 8px rgba(0, 229, 204, 0.15);
+        }
+
+        .back-btn:hover {
+            background: var(--primary2);
+            color: #000;
+            box-shadow: 0 0 18px rgba(0, 229, 204, 0.4);
+        }
+
+        /* ── USER MANAGEMENT ── */
+        .user-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+            background: rgba(0, 10, 3, 0.75);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            overflow: hidden;
+            margin-bottom: 40px;
+        }
+
+        .user-table th {
+            text-align: left;
+            padding: 15px;
+            background: rgba(255, 0, 60, 0.08);
+            border-bottom: 1px solid var(--border);
+            color: var(--danger);
+            font-size: 0.7rem;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+
+        .user-table td {
+            padding: 12px 15px;
+            border-bottom: 1px solid rgba(0, 255, 65, 0.05);
+            font-size: 0.75rem;
+        }
+
+        .user-row.banned {
+            background: rgba(255, 0, 60, 0.05);
+        }
+
+        .user-row.banned td {
+            color: var(--text-dim);
+            text-decoration: line-through;
+        }
+
+        .user-info-cell {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .user-avatar {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            border: 1px solid var(--border);
+        }
+
+        .btn-ban {
+            padding: 6px 14px;
+            background: transparent;
+            border: 1px solid var(--danger);
+            color: var(--danger);
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            border-radius: 2px;
+        }
+
+        .btn-ban:hover {
+            background: var(--danger);
+            color: #fff;
+        }
+
+        .btn-unban {
+            padding: 6px 14px;
+            background: transparent;
+            border: 1px solid var(--primary);
+            color: var(--primary);
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.65rem;
+            text-transform: uppercase;
+            border-radius: 2px;
+        }
+
+        .btn-unban:hover {
+            background: var(--primary);
+            color: #000;
+        }
+
+        .admin-msg-input {
+            width: 100%;
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            color: #fff;
+            padding: 8px;
+            font-family: var(--font);
+            font-size: 0.7rem;
+            border-radius: 2px;
+            outline: none;
+            margin-top: 5px;
+        }
+
+        .admin-msg-input:focus {
+            border-color: var(--primary);
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        /* ── ANIMATIONS ── */
+        @keyframes glitch-red {
+
+            0%,
+            94%,
+            100% {
+                text-shadow: 0 0 15px rgba(255, 0, 60, 0.6);
+            }
+
+            95% {
+                text-shadow: -2px 0 var(--primary), 2px 0 var(--danger);
+                transform: translateX(2px);
+            }
+
+            96% {
+                text-shadow: 2px 0 var(--primary), -2px 0 var(--danger);
+                transform: translateX(-2px);
+            }
+
+            97% {
+                text-shadow: 0 0 15px rgba(255, 0, 60, 0.6);
+                transform: none;
+            }
+        }
+
+        @keyframes blink {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.2;
+            }
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* ── MODAL ─────────────────────────────────────── */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 5, 2, 0.85);
+            backdrop-filter: blur(8px);
+            z-index: 2000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .modal-card {
+            background: rgba(2, 4, 8, 0.95);
+            border: 1px solid var(--border);
+            width: 100%;
+            max-width: 450px;
+            padding: 30px;
+            border-radius: 4px;
+            box-shadow: 0 0 40px rgba(0, 255, 65, 0.1);
+            position: relative;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .modal-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: var(--danger);
+            box-shadow: 0 0 15px var(--danger);
+        }
+
+        .modal-title {
+            font-family: var(--font-h);
+            font-size: 0.85rem;
+            color: var(--danger);
+            letter-spacing: 2px;
+            margin-bottom: 25px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .modal-body {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .modal-input-group {
+            display: flex;
+            gap: 10px;
+        }
+
+        .modal-input {
+            flex: 2;
+            background: rgba(0, 255, 65, 0.04);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            padding: 12px;
+            font-family: var(--font);
+            outline: none;
+            border-radius: 3px;
+        }
+
+        .modal-select {
+            flex: 1;
+            background: rgba(0, 255, 65, 0.08);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            padding: 12px;
+            font-family: var(--font);
+            outline: none;
+            border-radius: 3px;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        .modal-btn {
+            flex: 1;
+            padding: 12px;
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--primary);
+            font-family: var(--font);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-radius: 3px;
+        }
+
+        .modal-btn:hover {
+            background: var(--primary);
+            color: #000;
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.4);
+        }
+
+        .modal-btn.cancel {
+            border-color: var(--danger);
+            color: var(--danger);
+        }
+
+        .modal-btn.cancel:hover {
+            background: var(--danger);
+            color: #fff;
+            box-shadow: 0 0 15px rgba(255, 0, 60, 0.4);
+        }
+
+        /* ── ACTION MODAL THEMES ── */
+        .modal-card.theme-danger::before {
+            background: var(--danger);
+            box-shadow: 0 0 15px var(--danger);
+        }
+
+        .modal-card.theme-warn::before {
+            background: var(--warn);
+            box-shadow: 0 0 15px var(--warn);
+        }
+
+        .modal-card.theme-primary::before {
+            background: var(--primary);
+            box-shadow: 0 0 15px var(--primary);
+        }
+
+        @media (max-width: 600px) {
+            body {
+                padding: 20px;
+            }
+
+            h1 {
+                font-size: 1rem;
+            }
+
+            .target-card {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+
+            .user-table {
+                display: block;
+                overflow-x: auto;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <canvas id="matrix-canvas"></canvas>
+
+    <div class="page-wrap">
+
+        <div class="admin-header">
+            <div>
+                <h1>ADMINISTRATOR CONSOLE</h1>
+                <p class="breadcrumb"><span>HUKEX</span> / ADMIN / NETWORK CONTROL</p>
+            </div>
+            <a href="/" class="back-btn">&#x2190; Dashboard</a>
+        </div>
+
+        <div class="section-title" style="color: var(--primary2);">Pending Access Requests (vouching)</div>
+        <table class="user-table" style="border-color: var(--primary2); margin-bottom: 30px;">
+            <thead style="background: rgba(0, 229, 204, 0.08);">
+                <tr>
+                    <th style="color: var(--primary2);">Identity</th>
+                    <th style="color: var(--primary2);">Email</th>
+                    <th style="color: var(--primary2);">Message to User</th>
+                    <th style="color: var(--primary2);">Action</th>
+                </tr>
+            </thead>
+            <tbody id="approvalList">
+                <tr>
+                    <td colspan="4" class="empty-state">No pending requests found.</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <div class="section-title"
+            style="color: var(--primary2); margin-top: 50px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div><span>🔍</span> USER REGISTRY & ACCESS CONTROL (History / Banning)</div>
+            <div style="display: flex; gap: 10px; align-items: center;">
+                <input type="text" id="userSearchBar" placeholder="Search Email or Name..." oninput="fetchUsers()"
+                    style="background: rgba(0, 255, 65, 0.04); border: 1px solid var(--border); color: var(--primary); padding: 5px 10px; font-family: var(--font); outline: none;">
+                <select id="userFilter" onchange="fetchUsers()"
+                    style="background: rgba(0, 255, 65, 0.08); border: 1px solid var(--border); color: var(--primary); padding: 5px; font-family: var(--font); outline: none;">
+                    <option value="ALL">All Users</option>
+                    <option value="APPROVED">Approved Only</option>
+                    <option value="BANNED">Banned Only</option>
+                </select>
+            </div>
+        </div>
+        <table class="user-table">
+            <thead>
+                <tr>
+                    <th>User Identity</th>
+                    <th>Email Address</th>
+                    <th>Status</th>
+                    <th>Last Active</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="userList">
+                <tr>
+                    <td colspan="4" class="empty-state">Loading user base...</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <div class="section-title"
+            style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <div>Global Active Network Targets</div>
+            <input type="text" id="targetSearchBar" placeholder="Search UID..." oninput="fetchAdmin()"
+                style="background: rgba(0, 255, 65, 0.04); border: 1px solid var(--border); color: var(--primary); padding: 5px 10px; font-family: var(--font); outline: none; font-size: 0.8rem;">
+        </div>
+        <div id="adminList">
+            <div class="empty-state">Querying network state...</div>
+        </div>
+
+    </div>
+
+    </div>
+    </div>
+
+    <!-- Universal Action Modal (Confirm/Alert) -->
+    <div id="actionModal" class="modal-overlay">
+        <div class="modal-card" id="actionModalCard">
+            <div class="modal-title" id="actionModalTitle">
+                <span>&#x26A0;</span> SYSTEM OVERRIDE CONFIRMATION
+            </div>
+            <div class="modal-body">
+                <p id="actionModalMsg" style="font-size: 0.8rem; line-height: 1.5; letter-spacing: 0.5px; color: #fff;">
+                    Are you sure you want to proceed with this administrative action?
+                </p>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" id="actionCancelBtn" onclick="closeActionModal()">CANCEL</button>
+                    <button class="modal-btn" id="actionConfirmBtn">CONFIRM</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Limits Edit Modal -->
+    <div id="limitsModal" class="modal-overlay">
+        <div class="modal-card theme-warn" id="limitsModalCard" style="max-width:400px; padding:30px;">
+            <div class="modal-title" style="color:var(--warn);">
+                <span>&#x2699;</span> EDIT QUOTA LIMITS
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="limitsUserEmail">
+                <p
+                    style="font-size: 0.75rem; color: var(--text-dim); margin-bottom: 15px; border-bottom:1px solid rgba(255,255,255,0.1); padding-bottom:10px;">
+                    Configure target addition privileges and active limits.</p>
+
+                <div style="display:flex; flex-direction:column; gap:8px; text-align:left;">
+                    <label style="font-size:0.7rem; color:var(--primary2);">Max Concurrent Targets:</label>
+                    <input type="number" id="editConc" placeholder="No limit" class="admin-msg-input" min="1">
+
+                    <label style="font-size:0.7rem; color:var(--primary2);">Max Targets per Day:</label>
+                    <input type="number" id="editDaily" placeholder="No limit" class="admin-msg-input" min="1">
+
+                    <label style="font-size:0.7rem; color:var(--primary2);">Max Minutes per Target:</label>
+                    <input type="number" id="editDur" placeholder="No limit" class="admin-msg-input" min="1">
+
+                    <label style="font-size:0.7rem; color:var(--primary2);">Access Expiry Relative to Now:</label>
+                    <div style="display:flex; gap:5px;">
+                        <input type="number" id="editExp" placeholder="No limit" class="admin-msg-input" min="1"
+                            style="flex:2;">
+                        <select id="editExpUnit" class="admin-msg-input" style="flex:1; padding:2px;">
+                            <option value="min">Mins</option>
+                            <option value="hr">Hours</option>
+                            <option value="day" selected>Days</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="modal-actions" style="margin-top: 20px;">
+                    <button class="modal-btn cancel"
+                        onclick="document.getElementById('limitsModal').style.display='none'">CANCEL</button>
+                    <button class="modal-btn" style="color:var(--warn); border-color:var(--warn);"
+                        onclick="submitEditLimits()">SAVE LIMITS</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* Matrix rain */
+        (function () {
+            const canvas = document.getElementById('matrix-canvas');
+            const ctx = canvas.getContext('2d');
+            const chars = 'アイウエオカキクケコ0123456789ABCDEF<>/\\|{}[]';
+            let cols, drops;
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                cols = Math.floor(canvas.width / 18);
+                drops = Array(cols).fill(1);
+            }
+            resize();
+            window.addEventListener('resize', resize);
+            function draw() {
+                ctx.fillStyle = 'rgba(2,4,8,0.06)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.font = '13px Share Tech Mono';
+                for (let i = 0; i < drops.length; i++) {
+                    const bright = Math.random() > 0.95;
+                    ctx.fillStyle = bright ? '#ff003c' : '#00ff41';
+                    ctx.shadowColor = ctx.fillStyle;
+                    ctx.shadowBlur = bright ? 8 : 3;
+                    ctx.fillText(chars[Math.floor(Math.random() * chars.length)], i * 18, drops[i] * 18);
+                    if (drops[i] * 18 > canvas.height && Math.random() > 0.975) drops[i] = 0;
+                    drops[i]++;
+                }
+            }
+            setInterval(draw, 50);
+        })();
+
+        /* Admin list */
+        function fetchAdmin() {
+            fetch('/api/targets')
+                .then(r => r.json())
+                .then(d => {
+                    const list = document.getElementById('adminList');
+                    const searchVal = document.getElementById('targetSearchBar') ? document.getElementById('targetSearchBar').value.toLowerCase().trim() : '';
+                    let filteredTargets = d.targets || [];
+
+                    if (searchVal) {
+                        filteredTargets = filteredTargets.filter(t => t.uid.toLowerCase().includes(searchVal));
+                    }
+
+                    if (filteredTargets.length === 0) {
+                        list.innerHTML = '<div class="empty-state">No matching targets found.</div>';
+                        return;
+                    }
+                    list.innerHTML = filteredTargets.map(t => {
+                        const isActive = t.status === 'active';
+
+                        let durationStr = '';
+                        if (t.remaining_seconds !== null) {
+                            const rem = t.remaining_seconds;
+                            let remStr = '';
+                            if (rem < 60) remStr = rem + 's';
+                            else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
+                            else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
+                            else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+
+                            durationStr = `<span style="color:var(--danger); margin-left:15px; font-size:0.7rem;">[⏳ ${remStr} left]</span>`;
+                        }
+
+                        return `
+                        <div class="target-card">
+                            <div class="card-info">
+                                <h3>UID: ${t.uid} ${durationStr}</h3>
+                                <div class="card-meta">
+                                    <span class="owner">&#x1F464; ${t.added_by || 'unknown'}</span>
+                                    <span class="${isActive ? 'status-active' : 'status-inactive'}">
+                                        <span class="status-dot ${isActive ? '' : 'offline'}"></span>
+                                        ${t.status.toUpperCase()}
+                                    </span>
+                                </div>
+                            </div>
+                            <div style="display:flex; gap:10px;">
+                                <button class="btn-halt" style="border-color:var(--primary2); color:var(--primary2);"
+                                    onclick="openEditModal('${t.uid}', ${t.duration || 'null'})">
+                                    EDIT TIMER
+                                </button>
+                                <button class="btn-halt"
+                                    onclick="fetch('/stop?user_id=${t.uid}').then(fetchAdmin)">
+                                    FORCE HALT
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                    }).join('');
+                }).catch(console.error);
+        }
+
+        function fetchUsers() {
+            const userList = document.getElementById('userList');
+            const expandedIds = new Set();
+            if (userList) {
+                Array.from(userList.querySelectorAll('tr[id^="targets-"]')).forEach(tr => {
+                    if (!tr.classList.contains('hidden')) expandedIds.add(tr.id);
+                });
+            }
+
+            Promise.all([
+                fetch('/api/users').then(r => r.json()),
+                fetch('/api/targets').then(r => r.json())
+            ]).then(([dUsers, dTargets]) => {
+                const list = document.getElementById('userList');
+                if (!dUsers.users || dUsers.users.length === 0) {
+                    list.innerHTML = '<tr><td colspan="5" class="empty-state">No user records found.</td></tr>';
+                    return;
+                }
+                const targets = dTargets.targets || [];
+                const filterVal = document.getElementById('userFilter') ? document.getElementById('userFilter').value : 'ALL';
+
+                let filteredUsers = dUsers.users;
+                if (filterVal === 'APPROVED') {
+                    filteredUsers = filteredUsers.filter(u => u.status === 'APPROVED' || u.status === 'ADMIN');
+                } else if (filterVal === 'BANNED') {
+                    filteredUsers = filteredUsers.filter(u => u.status === 'BANNED');
+                }
+
+                const searchVal = document.getElementById('userSearchBar') ? document.getElementById('userSearchBar').value.toLowerCase().trim() : '';
+                if (searchVal) {
+                    filteredUsers = filteredUsers.filter(u => u.email.toLowerCase().includes(searchVal) || u.name.toLowerCase().includes(searchVal));
+                }
+
+                if (filteredUsers.length === 0) {
+                    list.innerHTML = '<tr><td colspan="5" class="empty-state">No users match the current filter.</td></tr>';
+                    return;
+                }
+
+                list.innerHTML = filteredUsers.map(u => {
+                    const activeCount = targets.filter(t => t.added_by === u.email && t.status === 'active').length;
+
+                    let expiryHtml = '';
+                    if (u.access_expiry) {
+                        expiryHtml = `<div class="countdown-timer" data-expiry="${u.access_expiry}" style="font-size:0.65rem; color:var(--warn); margin-top:2px;">&#x231B; Calculating...</div>`;
+                    }
+
+                    const date = new Date(u.last_seen).toLocaleString();
+                    let statusColor = 'var(--text-dim)';
+                    if (u.status === 'ADMIN') statusColor = 'var(--primary2)';
+                    if (u.status === 'APPROVED') statusColor = 'var(--primary)';
+                    if (u.status === 'BANNED') statusColor = 'var(--danger)';
+                    if (u.status === 'PENDING') statusColor = 'var(--warn)';
+
+                    const userTargets = targets.filter(t => t.added_by === u.email);
+
+                    const safeEmail = u.email.replace(/[@.]/g, '_');
+
+                    let targetHtml = '';
+                    if (userTargets.length === 0) {
+                        targetHtml = `<div class="empty-state" style="padding:10px; font-size:0.7rem;">No targets deployed by this user.</div>`;
+                    } else {
+                        targetHtml = userTargets.map(t => {
+                            let durationStr = '';
+                            if (t.remaining_seconds !== null) {
+                                const rem = t.remaining_seconds;
+                                let remStr = '';
+                                if (rem < 60) remStr = rem + 's';
+                                else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
+                                else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
+                                else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+                                durationStr = `<span style="color:var(--warn); margin-left:15px; font-size:0.7rem;">[⏳ ${remStr} left]</span>`;
+                            }
+                            const isActive = t.status === 'active';
+                            return `
+                                <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.02); margin-bottom:5px; padding:8px 12px; border:1px solid rgba(255,255,255,0.05); border-radius:4px;">
+                                    <div>
+                                        <span class="status-dot ${isActive ? '' : 'offline'}"></span>
+                                        <strong>UID: ${t.uid}</strong> ${durationStr}
+                                    </div>
+                                    <div style="display:flex; gap:8px;">
+                                        <button class="btn-sm" style="border:1px solid var(--primary2); color:var(--primary2); cursor:pointer; background:transparent;" onclick="openEditModal('${t.uid}', ${t.duration || 'null'})">EDIT TIMER</button>
+                                        <button class="btn-sm" style="border:1px solid var(--danger); color:var(--danger); cursor:pointer; background:transparent;" onclick="fetch('/stop?user_id=${t.uid}').then(() => { fetchUsers(); fetchAdmin(); })">FORCE HALT</button>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('');
+                    }
+
+                    const targetRowId = `targets-${safeEmail}`;
+                    const isExpanded = expandedIds.has(targetRowId) ? '' : 'hidden';
+
+                    return `
+                        <tr class="user-row ${u.banned ? 'banned' : ''}" style="cursor:pointer;" onclick="document.getElementById('${targetRowId}').classList.toggle('hidden')">
+                            <td>
+                                <div class="user-info-cell">
+                                    <img src="${u.picture || 'https://via.placeholder.com/30'}" class="user-avatar" referrerpolicy="no-referrer">
+                                    <span>${u.name}</span>
+                                </div>
+                                <div style="font-size:0.65rem; color:var(--primary2); margin-top:4px;">&#x25B6; ${activeCount} Active Targets</div>
+                            </td>
+                            <td>${u.email}</td>
+                            <td style="color:${statusColor}; font-weight:bold; font-size:0.65rem;">${u.status}</td>
+                            <td>${date}${expiryHtml}</td>
+                            <td>
+                                ${u.banned ?
+                            `<button class="btn-unban" onclick="event.stopPropagation(); unbanUser('${u.email}')">UNBAN</button>
+                             <button class="btn-sm" style="border:1px solid #ffb400; color:#ffb400; cursor:pointer; margin-left:5px;" onclick="event.stopPropagation(); openLimitsModal('${u.email}')">LIMITS</button>` :
+                            `<button class="btn-ban" onclick="event.stopPropagation(); banUser('${u.email}')">BAN</button>
+                             <button class="btn-sm" style="border:1px solid #ffb400; color:#ffb400; cursor:pointer; margin-left:5px;" onclick="event.stopPropagation(); openLimitsModal('${u.email}')">LIMITS</button>`
+                        }
+                            </td>
+                        </tr>
+                        <tr id="${targetRowId}" class="${isExpanded}">
+                            <td colspan="5" style="padding:0; border:none;">
+                                <div style="background:rgba(0,0,0,0.5); padding:15px; border-left:3px solid var(--primary2); margin-bottom:10px;">
+                                    <h4 style="color:var(--primary2); font-size:0.75rem; margin-bottom:10px;">DEPLOYED TARGETS</h4>
+                                    ${targetHtml}
+                                </div>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }).catch(console.error);
+        }
+
+        function fetchApprovals() {
+            fetch('/api/approvals')
+                .then(r => r.json())
+                .then(d => {
+                    const list = document.getElementById('approvalList');
+
+                    // Skip refresh if user is currently typing a message
+                    const activeInput = document.activeElement;
+                    if (activeInput && activeInput.classList.contains('admin-msg-input')) {
+                        return;
+                    }
+
+                    if (!d.approvals || d.approvals.length === 0) {
+                        list.innerHTML = '<tr><td colspan="4" class="empty-state">No pending requests found.</td></tr>';
+                        return;
+                    }
+                    const newHtml = d.approvals.map(a => {
+                        const date = new Date(a.time).toLocaleString();
+                        return `
+                            <tr class="user-row">
+                                <td>
+                                    <div class="user-info-cell">
+                                        <img src="${a.picture || 'https://via.placeholder.com/30'}" class="user-avatar" referrerpolicy="no-referrer">
+                                        <span>${a.name}</span>
+                                    </div>
+                                    <div style="font-size:0.6rem; color:var(--text-dim); margin-top:4px;">Requested: ${date}</div>
+                                </td>
+                                <td>${a.email}</td>
+                                <td>
+                                    <div style="display:flex; flex-direction:column; gap:6px;">
+                                        <input type="number" id="conc-${a.email.replace(/[@.]/g, '_')}" placeholder="Max Concurrent Targets" class="admin-msg-input" min="1">
+                                        <input type="number" id="daily-${a.email.replace(/[@.]/g, '_')}" placeholder="Max Targets per Day" class="admin-msg-input" min="1">
+                                        <input type="number" id="dur-${a.email.replace(/[@.]/g, '_')}" placeholder="Max Minutes per Target" class="admin-msg-input" min="1">
+                                        <div style="display:flex; gap:5px;">
+                                            <input type="number" id="exp-${a.email.replace(/[@.]/g, '_')}" placeholder="Access Expiry" class="admin-msg-input" min="1" style="flex:2;">
+                                            <select id="expUnit-${a.email.replace(/[@.]/g, '_')}" class="admin-msg-input" style="flex:1; padding:2px;">
+                                                 <option value="min">Mins</option>
+                                                 <option value="hr">Hours</option>
+                                                 <option value="day" selected>Days</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <input type="text" id="msg-${a.email.replace(/[@.]/g, '_')}" 
+                                        class="admin-msg-input" placeholder="Custom note..." style="margin-top:6px;">
+                                </td>
+                                <td>
+                                    <div style="display:flex; gap:8px;">
+                                        <button class="btn-unban" onclick="approveUser('${a.email}')" style="display:flex; align-items:center; gap:5px;">
+                                            <span>&#x2714;</span> APPROVE & SEND
+                                        </button>
+                                        <button class="btn-ban" onclick="rejectUser('${a.email}')" style="display:flex; align-items:center; gap:5px;">
+                                            <span>&#x2716;</span> REJECT & SEND
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('');
+                    list.innerHTML = newHtml;
+                }).catch(console.error);
+        }
+
+        function approveUser(email) {
+            const sid = email.replace(/[@.]/g, '_');
+            const msg = document.getElementById('msg-' + sid).value;
+            const conc = document.getElementById('conc-' + sid).value;
+            const daily = document.getElementById('daily-' + sid).value;
+            const dur = document.getElementById('dur-' + sid).value;
+            const expDays = document.getElementById('exp-' + sid).value;
+            const expUnit = document.getElementById('expUnit-' + sid).value;
+
+            let expiryStr = null;
+            if (expDays && parseInt(expDays) > 0) {
+                const date = new Date();
+                let multiplier = 1;
+                if (expUnit === 'min') multiplier = 60 * 1000;
+                else if (expUnit === 'hr') multiplier = 60 * 60 * 1000;
+                else if (expUnit === 'day') multiplier = 24 * 60 * 60 * 1000;
+                date.setTime(date.getTime() + (parseInt(expDays) * multiplier));
+                expiryStr = date.toISOString();
+            }
+
+            showConfirm("AUTHORIZE ACCESS", `Grant network terminal access to ${email}?`, 'theme-primary', () => {
+                fetch('/api/approve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        email: email, message: msg,
+                        max_concurrent_targets: conc,
+                        max_targets_per_day: daily,
+                        max_duration_per_target: dur,
+                        access_expiry: expiryStr
+                    })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') {
+                        fetchApprovals();
+                        fetchUsers();
+                    } else showHackerAlert("ERROR", d.message, 'theme-danger');
+                });
+            });
+        }
+
+        function rejectUser(email) {
+            const inputId = `msg-${email.replace(/[@.]/g, '_')}`;
+            const msg = document.getElementById(inputId).value;
+
+            showConfirm("REJECT REQUEST", `Permanently deny access request for ${email}?`, 'theme-danger', () => {
+                fetch('/api/reject', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: email, message: msg })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') fetchApprovals();
+                    else showHackerAlert("ERROR", d.message, 'theme-danger');
+                });
+            });
+        }
+
+        function banUser(email) {
+            showConfirm("TERMINATE USER", `Are you sure you want to BAN ${email} and revoke all privileges?`, 'theme-danger', () => {
+                fetch('/api/ban', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: email })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') fetchUsers();
+                    else showHackerAlert("ERROR", d.message, 'theme-danger');
+                });
+            });
+        }
+
+        function unbanUser(email) {
+            showConfirm("RESTORE USER", `Restore network access for ${email}?`, 'theme-primary', () => {
+                fetch('/api/unban', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: email })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') fetchUsers();
+                    else showHackerAlert("ERROR", d.message, 'theme-danger');
+                });
+            });
+        }
+
+        function openLimitsModal(email) {
+            document.getElementById('limitsUserEmail').value = email;
+            document.getElementById('editConc').value = '';
+            document.getElementById('editDaily').value = '';
+            document.getElementById('editDur').value = '';
+            document.getElementById('editExp').value = '';
+            document.getElementById('limitsModal').style.display = 'flex';
+        }
+
+        function submitEditLimits() {
+            const email = document.getElementById('limitsUserEmail').value;
+            const conc = document.getElementById('editConc').value;
+            const daily = document.getElementById('editDaily').value;
+            const dur = document.getElementById('editDur').value;
+            const expDays = document.getElementById('editExp').value;
+            const expUnit = document.getElementById('editExpUnit').value;
+
+            let expiryStr = null;
+            if (expDays && parseInt(expDays) > 0) {
+                const date = new Date();
+                let multiplier = 1;
+                if (expUnit === 'min') multiplier = 60 * 1000;
+                else if (expUnit === 'hr') multiplier = 60 * 60 * 1000;
+                else if (expUnit === 'day') multiplier = 24 * 60 * 60 * 1000;
+                date.setTime(date.getTime() + (parseInt(expDays) * multiplier));
+                expiryStr = date.toISOString();
+            }
+
+            fetch('/api/update_limits', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: email,
+                    max_concurrent_targets: conc,
+                    max_targets_per_day: daily,
+                    max_duration_per_target: dur,
+                    access_expiry: expiryStr
+                })
+            }).then(r => r.json()).then(d => {
+                if (d.status === 'success') {
+                    document.getElementById('limitsModal').style.display = 'none';
+                    showHackerAlert("LIMITS UPDATED", `Resource quotas for ${email} have been successfully synced to the network.`, 'theme-primary');
+                } else showHackerAlert("ERROR", d.message, 'theme-danger');
+            });
+        }
+
+        /* ── MODAL SYSTEM ── */
+        let modalCallback = null;
+
+        function showConfirm(title, message, theme, callback) {
+            const modal = document.getElementById('actionModal');
+            const card = document.getElementById('actionModalCard');
+            const titleEl = document.getElementById('actionModalTitle');
+            const msgEl = document.getElementById('actionModalMsg');
+            const cancelBtn = document.getElementById('actionCancelBtn');
+            const confirmBtn = document.getElementById('actionConfirmBtn');
+
+            card.className = "modal-card " + theme;
+            titleEl.innerHTML = `<span>&#x26A0;</span> ${title}`;
+            msgEl.textContent = message;
+            cancelBtn.style.display = 'block';
+
+            modalCallback = callback;
+            confirmBtn.onclick = () => {
+                if (modalCallback) modalCallback();
+                closeActionModal();
+            };
+
+            modal.style.display = 'flex';
+        }
+
+        function showHackerAlert(title, message, theme) {
+            const modal = document.getElementById('actionModal');
+            const card = document.getElementById('actionModalCard');
+            const titleEl = document.getElementById('actionModalTitle');
+            const msgEl = document.getElementById('actionModalMsg');
+            const cancelBtn = document.getElementById('actionCancelBtn');
+            const confirmBtn = document.getElementById('actionConfirmBtn');
+
+            card.className = "modal-card " + theme;
+            titleEl.innerHTML = `<span>&#x1F4AC;</span> ${title}`;
+            msgEl.textContent = message;
+            cancelBtn.style.display = 'none'; // No cancel for simple alerts
+
+            confirmBtn.onclick = closeActionModal;
+            modal.style.display = 'flex';
+        }
+
+        function closeActionModal() {
+            document.getElementById('actionModal').style.display = 'none';
+            modalCallback = null;
+        }
+
+        let currentEditUid = null;
+
+        function openEditModal(uid, currentMinutes) {
+            currentEditUid = uid;
+            document.getElementById('modalTargetUid').textContent = uid;
+
+            const valInput = document.getElementById('modalDurationVal');
+            const unitSelect = document.getElementById('modalDurationUnit');
+
+            if (currentMinutes === null || currentMinutes === 0) {
+                valInput.value = '';
+                unitSelect.value = '1';
+            } else if (currentMinutes % 1440 === 0) {
+                valInput.value = currentMinutes / 1440;
+                unitSelect.value = '1440';
+            } else if (currentMinutes % 60 === 0) {
+                valInput.value = currentMinutes / 60;
+                unitSelect.value = '60';
+            } else {
+                valInput.value = currentMinutes;
+                unitSelect.value = '1';
+            }
+
+            document.getElementById('editModal').style.display = 'flex';
+        }
+
+        function closeEditModal() {
+            document.getElementById('editModal').style.display = 'none';
+            currentEditUid = null;
+        }
+
+        function confirmEdit() {
+            if (!currentEditUid) return;
+            const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
+            const unit = parseInt(document.getElementById('modalDurationUnit').value);
+            const totalMins = Math.floor(val * unit);
+
+            fetch('/api/edit_duration', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
+            }).then(r => r.json()).then(d => {
+                if (d.status === 'success') {
+                    fetchAdmin();
+                    closeEditModal();
+                } else {
+                    alert(d.message);
+                }
+            });
+        }
+
+        window.onclick = function (event) {
+            const editModalId = document.getElementById('editModal');
+            if (editModalId && event.target == editModalId) closeEditModal();
+        }
+
+        // Live Countdown Logic
+        setInterval(() => {
+            document.querySelectorAll('.countdown-timer').forEach(el => {
+                const expiry = new Date(el.getAttribute('data-expiry'));
+                const now = new Date();
+                const diff = (expiry - now) / 1000;
+
+                if (diff <= 0) {
+                    el.style.color = 'var(--danger)';
+                    el.innerHTML = '&#x26A0; EXPIRED';
+                } else {
+                    let remStr = '';
+                    if (diff < 60) remStr = Math.floor(diff) + 's';
+                    else if (diff < 3600) remStr = Math.floor(diff / 60) + 'm ' + Math.floor(diff % 60) + 's';
+                    else if (diff < 86400) remStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
+                    else remStr = Math.floor(diff / 86400) + 'd ' + Math.floor((diff % 86400) / 3600) + 'h';
+                    el.innerHTML = `&#x231B; EXPIRES IN: ${remStr}`;
+                }
+            });
+        }, 1000);
+
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchAdmin();
+            fetchUsers();
+            fetchApprovals();
+            setInterval(() => {
+                fetchAdmin();
+                fetchUsers();
+                fetchApprovals();
+            }, 5000);
+        });
+    </script>
+</body>
+
+</html>

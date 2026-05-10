@@ -1,0 +1,1546 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HUKEX BOT - Operations Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap"
+        rel="stylesheet">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <style>
+        :root {
+            --bg: #020408;
+            --primary: #00ff41;
+            --primary2: #00e5cc;
+            --danger: #ff003c;
+            --warn: #ffcc00;
+            --dim: #0a1a0a;
+            --panel: rgba(0, 255, 65, 0.04);
+            --border: rgba(0, 255, 65, 0.18);
+            --border2: rgba(0, 229, 204, 0.18);
+            --text: #b0ffb8;
+            --text-dim: #4a7a4f;
+            --font: 'Share Tech Mono', monospace;
+            --font-head: 'Orbitron', sans-serif;
+        }
+
+        *,
+        *::before,
+        *::after {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* ── MATRIX CANVAS ─────────────────────────────── */
+        #matrix-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+            opacity: 0.18;
+            pointer-events: none;
+        }
+
+        /* ── SCANLINE OVERLAY ──────────────────────────── */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            pointer-events: none;
+            background: repeating-linear-gradient(0deg,
+                    transparent,
+                    transparent 2px,
+                    rgba(0, 0, 0, 0.12) 2px,
+                    rgba(0, 0, 0, 0.12) 4px);
+        }
+
+        /* ── CRT VIGNETTE ──────────────────────────────── */
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: 1;
+            pointer-events: none;
+            background: radial-gradient(ellipse at center,
+                    transparent 60%,
+                    rgba(0, 0, 0, 0.65) 100%);
+        }
+
+        body {
+            font-family: var(--font);
+            background: var(--bg);
+            color: var(--text);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 30px 20px 60px;
+            position: relative;
+            overflow-x: hidden;
+        }
+
+        /* ── ALL CONTENT ABOVE CANVAS ──────────────────── */
+        .page-wrap {
+            position: relative;
+            z-index: 10;
+            width: 100%;
+            max-width: 1000px;
+        }
+
+        /* ── LOGIN SCREEN ──────────────────────────────── */
+        .login-container {
+            max-width: 500px;
+            margin: 60px auto 0;
+            background: rgba(0, 20, 5, 0.88);
+            border: 1px solid var(--primary);
+            border-radius: 4px;
+            padding: 44px 40px 36px;
+            text-align: center;
+            box-shadow: 0 0 60px rgba(0, 255, 65, 0.12), inset 0 0 40px rgba(0, 255, 65, 0.03);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .login-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 60%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--primary), transparent);
+            animation: scanBeam 3s linear infinite;
+        }
+
+        /* corner brackets */
+        .login-container::after {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border: 1px solid transparent;
+            border-image: linear-gradient(135deg, var(--primary) 0%, transparent 40%, transparent 60%, var(--primary) 100%) 1;
+            pointer-events: none;
+        }
+
+        .login-logo-row {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 6px;
+        }
+
+        .login-container h2 {
+            font-family: var(--font-head);
+            font-size: 2rem;
+            color: var(--primary);
+            letter-spacing: 6px;
+            text-shadow: 0 0 25px var(--primary), 0 0 60px rgba(0, 255, 65, 0.3);
+            margin: 0;
+        }
+
+        .expiry-banner {
+            background: rgba(255, 204, 0, 0.1);
+            border: 1px solid var(--warn);
+            color: var(--warn);
+            text-align: center;
+            padding: 10px;
+            margin-bottom: 20px;
+            font-size: 0.85rem;
+            border-radius: 4px;
+            box-shadow: 0 0 15px rgba(255, 204, 0, 0.2);
+            letter-spacing: 1px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+        }
+
+        .expiry-banner.expired {
+            background: rgba(255, 0, 60, 0.1);
+            border-color: var(--danger);
+            color: var(--danger);
+            box-shadow: 0 0 15px rgba(255, 0, 60, 0.3);
+            flex-direction: column;
+        }
+
+        .btn-wa {
+            background: rgba(37, 211, 102, 0.1);
+            border: 1px solid #25d366;
+            color: #25d366;
+            padding: 5px 15px;
+            text-decoration: none;
+            border-radius: 3px;
+            font-size: 0.75rem;
+            transition: all 0.3s;
+            margin-top: 10px;
+        }
+
+        .btn-wa:hover {
+            background: #25d366;
+            color: #000;
+        }
+
+        .version-badge {
+            background: rgba(0, 255, 65, 0.08);
+            border: 1px solid rgba(0, 255, 65, 0.25);
+            color: var(--primary);
+            font-size: 0.65rem;
+            letter-spacing: 2px;
+            padding: 3px 10px;
+            border-radius: 3px;
+        }
+
+        .login-subtitle {
+            color: var(--text-dim);
+            font-size: 0.72rem;
+            letter-spacing: 3px;
+            margin: 10px 0 22px;
+        }
+
+        .login-status-row {
+            display: flex;
+            justify-content: center;
+            gap: 22px;
+            margin-bottom: 24px;
+        }
+
+        .status-chip {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 0.7rem;
+            letter-spacing: 1px;
+            color: var(--text-dim);
+        }
+
+        .chip-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+        }
+
+        .chip-dot.green {
+            background: var(--primary);
+            box-shadow: 0 0 6px var(--primary);
+            animation: blink 1.6s infinite;
+        }
+
+        .chip-dot.cyan {
+            background: var(--primary2);
+            box-shadow: 0 0 6px var(--primary2);
+            animation: blink 2.1s infinite;
+        }
+
+        .chip-dot.red {
+            background: var(--danger);
+            box-shadow: 0 0 6px var(--danger);
+            animation: blink 1.2s infinite;
+        }
+
+        .login-divider {
+            border: none;
+            border-top: 1px solid rgba(0, 255, 65, 0.1);
+            margin: 0 0 22px;
+        }
+
+        .login-features {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 8px;
+            margin-bottom: 26px;
+        }
+
+        .feature-tag {
+            background: rgba(0, 229, 204, 0.07);
+            border: 1px solid rgba(0, 229, 204, 0.2);
+            color: var(--primary2);
+            font-size: 0.67rem;
+            letter-spacing: 1.5px;
+            padding: 4px 12px;
+            border-radius: 2px;
+        }
+
+        .login-warning {
+            background: rgba(255, 0, 60, 0.06);
+            border: 1px solid rgba(255, 0, 60, 0.2);
+            border-radius: 3px;
+            padding: 10px 14px;
+            margin-bottom: 24px;
+            font-size: 0.7rem;
+            color: #ff6680;
+            letter-spacing: 1.5px;
+            line-height: 1.6;
+        }
+
+        .login-warning strong {
+            color: var(--danger);
+        }
+
+        .signin-wrap {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 20px;
+        }
+
+        .login-footer-note {
+            font-size: 0.62rem;
+            color: var(--text-dim);
+            letter-spacing: 1.5px;
+            margin-top: 4px;
+            opacity: 0.7;
+        }
+
+        /* ── NAV HEADER ────────────────────────────────── */
+        .nav-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 30px;
+            background: rgba(0, 10, 3, 0.85);
+            padding: 14px 28px;
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            box-shadow: 0 0 25px rgba(0, 255, 65, 0.06);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .nav-header::after {
+            content: '';
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, var(--primary), transparent);
+        }
+
+        /* ── LOGO / GLITCH TITLE ───────────────────────── */
+        .logo-wrap {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        h1 {
+            font-family: var(--font-head);
+            font-size: 1.4rem;
+            font-weight: 900;
+            color: var(--primary);
+            letter-spacing: 3px;
+            text-shadow: 0 0 12px var(--primary), 0 0 30px rgba(0, 255, 65, 0.3);
+            animation: glitch 6s infinite;
+            position: relative;
+        }
+
+        .admin-badge {
+            background: var(--danger);
+            color: #fff;
+            font-size: 0.65rem;
+            font-family: var(--font-head);
+            padding: 3px 10px;
+            border-radius: 3px;
+            letter-spacing: 2px;
+            box-shadow: 0 0 12px rgba(255, 0, 60, 0.5);
+            animation: pulse-red 2s ease-in-out infinite;
+        }
+
+        /* ── USER PROFILE ──────────────────────────────── */
+        .user-profile {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .user-name {
+            color: var(--text-dim);
+            font-size: 0.85rem;
+            letter-spacing: 1px;
+        }
+
+        .user-profile img {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border: 2px solid var(--primary);
+            box-shadow: 0 0 10px rgba(0, 255, 65, 0.4);
+        }
+
+        .avatar-fallback {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            background: rgba(0, 255, 65, 0.12);
+            border: 2px solid var(--primary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.85rem;
+            color: var(--primary);
+            font-weight: bold;
+            box-shadow: 0 0 10px rgba(0, 255, 65, 0.4);
+        }
+
+        .btn-logout {
+            padding: 6px 16px;
+            background: transparent;
+            color: var(--danger);
+            border: 1px solid var(--danger);
+            border-radius: 3px;
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.75rem;
+            letter-spacing: 2px;
+            text-decoration: none;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            box-shadow: 0 0 8px rgba(255, 0, 60, 0.2);
+        }
+
+        .btn-logout:hover {
+            background: var(--danger);
+            color: #fff;
+            box-shadow: 0 0 20px rgba(255, 0, 60, 0.5);
+        }
+
+        /* ── METRICS GRID ──────────────────────────────── */
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+
+        .metric-card {
+            background: var(--panel);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 20px;
+            text-align: center;
+            position: relative;
+            overflow: hidden;
+            transition: border-color 0.3s, box-shadow 0.3s;
+        }
+
+        .metric-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--primary), transparent);
+            opacity: 0.6;
+        }
+
+        .metric-card:hover {
+            border-color: var(--primary);
+            box-shadow: 0 0 20px rgba(0, 255, 65, 0.12);
+        }
+
+        .metric-label {
+            font-size: 0.68rem;
+            letter-spacing: 3px;
+            color: var(--text-dim);
+            text-transform: uppercase;
+            margin-bottom: 8px;
+        }
+
+        .metric-value {
+            font-family: var(--font-head);
+            font-size: 1.8rem;
+            font-weight: 700;
+            color: var(--primary);
+            text-shadow: 0 0 15px rgba(0, 255, 65, 0.5);
+        }
+
+        /* ── GLASS / COMMAND PANEL ─────────────────────── */
+        .glass-panel {
+            background: rgba(0, 10, 3, 0.7);
+            border: 1px solid var(--border);
+            border-radius: 4px;
+            padding: 28px;
+            margin-bottom: 24px;
+            box-shadow: 0 0 30px rgba(0, 255, 65, 0.06);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .glass-panel::before {
+            content: '// COMMAND INTERFACE';
+            position: absolute;
+            top: 10px;
+            left: 18px;
+            font-size: 0.65rem;
+            color: var(--text-dim);
+            letter-spacing: 2px;
+        }
+
+        /* ── INPUT GROUP ───────────────────────────────── */
+        .input-group {
+            display: flex;
+            gap: 12px;
+            margin-top: 8px;
+            flex-wrap: wrap;
+        }
+
+        input[type="text"] {
+            flex: 1;
+            min-width: 180px;
+            background: rgba(0, 255, 65, 0.04);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            caret-color: var(--primary);
+            padding: 13px 18px;
+            border-radius: 3px;
+            font-family: var(--font);
+            font-size: 0.9rem;
+            letter-spacing: 1px;
+            outline: none;
+            transition: border-color 0.3s, box-shadow 0.3s;
+        }
+
+        input[type="text"]::placeholder {
+            color: var(--text-dim);
+        }
+
+        input[type="text"]:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.15);
+        }
+
+        .btn {
+            padding: 13px 24px;
+            background: transparent;
+            border: 1px solid var(--primary);
+            color: var(--primary);
+            border-radius: 3px;
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.8rem;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            transition: all 0.25s;
+            white-space: nowrap;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .btn::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: var(--primary);
+            transform: scaleX(0);
+            transform-origin: left;
+            transition: transform 0.25s;
+            z-index: -1;
+        }
+
+        .btn:hover::before {
+            transform: scaleX(1);
+        }
+
+        .btn:hover {
+            color: #000;
+            box-shadow: 0 0 20px rgba(0, 255, 65, 0.35);
+        }
+
+        .btn-danger {
+            border-color: var(--danger);
+            color: var(--danger);
+        }
+
+        .btn-danger::before {
+            background: var(--danger);
+        }
+
+        .btn-danger:hover {
+            color: #fff;
+            box-shadow: 0 0 20px rgba(255, 0, 60, 0.35);
+        }
+
+        /* ── TARGET LIST ───────────────────────────────── */
+        .target-list {
+            max-height: 420px;
+            overflow-y: auto;
+            margin-top: 10px;
+            scrollbar-width: thin;
+            scrollbar-color: var(--primary) transparent;
+        }
+
+        .target-list::-webkit-scrollbar {
+            width: 4px;
+        }
+
+        .target-list::-webkit-scrollbar-thumb {
+            background: var(--primary);
+            border-radius: 2px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 30px;
+            color: var(--text-dim);
+            font-size: 0.85rem;
+            letter-spacing: 2px;
+            border: 1px dashed rgba(0, 255, 65, 0.1);
+            border-radius: 4px;
+        }
+
+        .empty-state::before {
+            content: '> ';
+            color: var(--primary);
+        }
+
+        .target-item {
+            background: rgba(0, 255, 65, 0.03);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--primary);
+            padding: 14px 18px;
+            margin-bottom: 10px;
+            border-radius: 3px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            transition: background 0.2s, box-shadow 0.2s;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .target-item:hover {
+            background: rgba(0, 255, 65, 0.06);
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.08);
+        }
+
+        .target-item.inactive {
+            border-left-color: var(--text-dim);
+            opacity: 0.65;
+        }
+
+        .uid-tag {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 0.9rem;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--primary);
+            box-shadow: 0 0 8px var(--primary);
+            animation: blink 1.4s ease-in-out infinite;
+            flex-shrink: 0;
+        }
+
+        .inactive .status-dot {
+            background: var(--text-dim);
+            box-shadow: none;
+            animation: none;
+        }
+
+        .user-badge {
+            font-size: 0.68rem;
+            background: rgba(0, 229, 204, 0.1);
+            border: 1px solid rgba(0, 229, 204, 0.2);
+            color: var(--primary2);
+            padding: 2px 8px;
+            border-radius: 3px;
+            letter-spacing: 1px;
+        }
+
+        .uptime-tag {
+            color: var(--primary2);
+            font-size: 0.85rem;
+            min-width: 70px;
+            text-align: right;
+        }
+
+        .target-actions {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .btn-sm {
+            padding: 6px 16px;
+            font-size: 0.72rem;
+            letter-spacing: 2px;
+        }
+
+        /* ── SOCIAL FOOTER ─────────────────────────────── */
+        .social-footer {
+            margin-top: 40px;
+            border-top: 1px solid rgba(0, 255, 65, 0.08);
+            padding-top: 30px;
+        }
+
+        .social-footer-label {
+            text-align: center;
+            font-size: 0.65rem;
+            letter-spacing: 3px;
+            color: var(--text-dim);
+            margin-bottom: 20px;
+        }
+
+        .social-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+        }
+
+        .social-link {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            background: rgba(0, 10, 3, 0.8);
+            border: 1px solid rgba(0, 255, 65, 0.08);
+            padding: 16px 20px;
+            border-radius: 4px;
+            text-decoration: none;
+            color: var(--text);
+            font-size: 0.9rem;
+            letter-spacing: 1px;
+            transition: all 0.25s;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .social-link::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background: rgba(0, 255, 65, 0.04);
+            transform: translateX(-100%);
+            transition: transform 0.3s;
+        }
+
+        .social-link:hover::before {
+            transform: translateX(0);
+        }
+
+        .social-link:hover {
+            border-color: var(--primary);
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.1);
+            color: var(--primary);
+        }
+
+        .social-icon {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        /* ── ANIMATIONS ────────────────────────────────── */
+        @keyframes glitch {
+
+            0%,
+            95%,
+            100% {
+                text-shadow: 0 0 12px var(--primary), 0 0 30px rgba(0, 255, 65, 0.3);
+            }
+
+            96% {
+                text-shadow: -2px 0 var(--danger), 2px 0 var(--primary2), 0 0 12px var(--primary);
+                transform: translateX(2px);
+            }
+
+            97% {
+                text-shadow: 2px 0 var(--danger), -2px 0 var(--primary2);
+                transform: translateX(-2px);
+            }
+
+            98% {
+                text-shadow: 0 0 12px var(--primary);
+                transform: translateX(0);
+            }
+        }
+
+        @keyframes blink {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.25;
+            }
+        }
+
+        @keyframes pulse-red {
+
+            0%,
+            100% {
+                box-shadow: 0 0 6px rgba(255, 0, 60, 0.5);
+            }
+
+            50% {
+                box-shadow: 0 0 18px rgba(255, 0, 60, 0.9);
+            }
+        }
+
+        @keyframes scanBeam {
+            0% {
+                left: -60%;
+            }
+
+            100% {
+                left: 160%;
+            }
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(12px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .page-wrap {
+            animation: fadeIn 0.6s ease-out;
+        }
+
+        /* ── MODAL ─────────────────────────────────────── */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 5, 2, 0.85);
+            backdrop-filter: blur(8px);
+            z-index: 2000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .modal-card {
+            background: rgba(2, 4, 8, 0.95);
+            border: 1px solid var(--border);
+            width: 100%;
+            max-width: 450px;
+            padding: 30px;
+            border-radius: 4px;
+            box-shadow: 0 0 40px rgba(0, 255, 65, 0.1);
+            position: relative;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .modal-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: var(--primary2);
+            box-shadow: 0 0 15px var(--primary2);
+        }
+
+        .modal-title {
+            font-family: var(--font-h);
+            font-size: 0.85rem;
+            color: var(--primary2);
+            letter-spacing: 2px;
+            margin-bottom: 25px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .modal-body {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .modal-input-group {
+            display: flex;
+            gap: 10px;
+        }
+
+
+        .modal-input {
+            flex: 2;
+            background: rgba(0, 255, 65, 0.04);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            padding: 12px;
+            font-family: var(--font);
+            outline: none;
+            border-radius: 3px;
+        }
+
+        .modal-select {
+            flex: 1;
+            background: rgba(0, 255, 65, 0.08);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            padding: 12px;
+            font-family: var(--font);
+            outline: none;
+            border-radius: 3px;
+        }
+
+        .modal-actions {
+            display: flex;
+            gap: 15px;
+            margin-top: 10px;
+        }
+
+        .modal-btn {
+            flex: 1;
+            padding: 12px;
+            background: transparent;
+            border: 1px solid var(--border);
+            color: var(--primary);
+            font-family: var(--font);
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-radius: 3px;
+        }
+
+        .modal-btn:hover {
+            background: var(--primary);
+            color: #000;
+            box-shadow: 0 0 15px rgba(0, 255, 65, 0.4);
+        }
+
+        .modal-btn.cancel {
+            border-color: var(--danger);
+            color: var(--danger);
+        }
+
+        .modal-btn.cancel:hover {
+            background: var(--danger);
+            color: #fff;
+            box-shadow: 0 0 15px rgba(255, 0, 60, 0.4);
+        }
+
+        /* ── RESPONSIVE ────────────────────────────────── */
+        @media (max-width: 600px) {
+            h1 {
+                font-size: 1rem;
+            }
+
+            .input-group {
+                flex-direction: column;
+            }
+
+            .btn {
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Matrix rain canvas -->
+    <canvas id="matrix-canvas"></canvas>
+
+    <div class="page-wrap">
+
+        {% if not user %}
+        <!-- ─── LOGIN ─────────────────────────────────── -->
+        <div class="login-container {% if banned %}banned-box{% endif %}"
+            style="{% if banned %}border-color: var(--danger); background: rgba(255,0,60,0.05);{% endif %}">
+
+            {% if banned %}
+            <div class="login-warning"
+                style="border-color: var(--danger); color: var(--danger); text-align: center; padding: 30px;">
+                <strong style="font-size: 1.4rem;">&#x26A0; ACCESS DENIED</strong><br><br>
+                This account has been suspended from the HUKEX SPAM NETWORK.<br><br>
+                <div style="font-size: 0.8rem; opacity: 0.8;">Your email has been flagged by administration. If you
+                    believe this is a mistake, contact our support team.</div>
+                <br>
+                <a href="/" class="btn"
+                    style="border-color: var(--danger); color: var(--danger); display: inline-block;">TRY AGAIN</a>
+            </div>
+            {% else %}
+            <!-- Logo row -->
+            <div class="login-logo-row">
+                <h2>HUKEX</h2>
+                <span class="version-badge">v2.0</span>
+            </div>
+            <p class="login-subtitle">SPAM NETWORK // SECURE ACCESS REQUIRED</p>
+
+            <!-- Live system status -->
+            <div class="login-status-row">
+                <div class="status-chip">
+                    <div class="chip-dot green"></div> SERVER ONLINE
+                </div>
+                <div class="status-chip">
+                    <div class="chip-dot cyan"></div> BOT ACTIVE
+                </div>
+                <div class="status-chip">
+                    <div class="chip-dot red"></div> RESTRICTED
+                </div>
+            </div>
+
+            <hr class="login-divider">
+
+            <!-- Feature tags -->
+            <div class="login-features">
+                <span class="feature-tag">MULTI-TARGET</span>
+                <span class="feature-tag">AUTO-RECONNECT</span>
+                <span class="feature-tag">REAL-TIME MONITOR</span>
+                <span class="feature-tag">BADGE SPAM</span>
+                <span class="feature-tag">FRIEND SPAM</span>
+                <span class="feature-tag">24/7 BOT</span>
+            </div>
+
+            <!-- Warning block -->
+            <div class="login-warning">
+                <strong>&#x26A0; AUTHORIZED PERSONNEL ONLY</strong><br>
+                Unauthorized access is strictly prohibited. All sessions are logged and monitored. By signing in you
+                agree to the terms of use.
+            </div>
+
+            <!-- Google sign-in -->
+            <div id="g_id_onload" data-client_id="{{ google_client_id }}" data-context="signin" data-ux_mode="popup"
+                data-login_uri="/google_login" data-auto_prompt="false">
+            </div>
+            <div class="signin-wrap">
+                <div class="g_id_signin" data-type="standard" data-shape="pill" data-theme="filled_black"
+                    data-text="signin_with" data-size="large">
+                </div>
+            </div>
+            {% endif %}
+
+            <p class="login-footer-note">&#xa9; 2025 HUKEX NETWORK &nbsp;|&nbsp; FREE FIRE BOT SUITE</p>
+
+        </div>
+
+        {% else %}
+        <!-- ─── NAV ───────────────────────────────────── -->
+        <div class="nav-header">
+            <div class="logo-wrap">
+                <h1>HUKEX <span style="font-size: 0.8rem; letter-spacing: 1px;">// OPERATIONS</span></h1>
+                {% if is_admin %}
+                <div class="admin-badge">SYSADMIN</div>
+                {% endif %}
+            </div>
+            <div class="user-profile">
+                {% if is_admin %}
+                <a href="/admin" class="btn-logout"
+                    style="border-color:var(--primary2); color:var(--primary2); margin-right:10px; background:rgba(0,229,204,0.05); position:relative;">ADMIN
+                    CONSOLE
+                    <span id="adminPendingDot"
+                        style="display:none; position:absolute; top:-4px; right:-4px; width:10px; height:10px; background:var(--danger); border-radius:50%; box-shadow:0 0 8px var(--danger); animation:blink 1s infinite;"></span>
+                </a>
+                {% endif %}
+                <span class="user-name">{{ user.get('name', 'Operator') }}</span>
+                {% if user.get('picture') %}
+                <img src="{{ user['picture'] }}" alt="Profile" referrerpolicy="no-referrer">
+                {% else %}
+                <div class="avatar-fallback">{{ user.get('name', 'U')[0] }}</div>
+                {% endif %}
+                <script>
+                    function checkApprovals() {
+                        fetch('/api/approvals').then(r => r.json()).then(d => {
+                            if (d.approvals && d.approvals.length > 0) {
+                                document.getElementById('adminPendingDot').style.display = 'inline-block';
+                            } else {
+                                document.getElementById('adminPendingDot').style.display = 'none';
+                            }
+                        }).catch(e => console.error(e));
+                    }
+                    checkApprovals();
+                    setInterval(checkApprovals, 5000);
+                </script>
+                <a href="/logout" class="btn-logout">LOGOUT</a>
+            </div>
+        </div>
+
+        {% if access_expiry %}
+        <div class="expiry-banner" id="expiryBanner" data-expiry="{{ access_expiry }}">
+            <span id="expiryText">&#x231B; Calculating Time Remaining...</span>
+            <a href="https://wa.me/8801907540642" class="btn-wa" id="waExtendBtn"
+                style="display:none; margin-left:15px; margin-top:0;">EXTEND ACCESS VIA WHATSAPP</a>
+        </div>
+        <script>
+            function updateCdt() {
+                const banner = document.getElementById('expiryBanner');
+                if (!banner) return;
+                const text = document.getElementById('expiryText');
+                const waBtn = document.getElementById('waExtendBtn');
+
+                const expiry = new Date(banner.getAttribute('data-expiry'));
+                const now = new Date();
+                const diff = (expiry - now) / 1000;
+
+                if (diff <= 0) {
+                    banner.classList.add('expired');
+                    text.innerHTML = '&#x26A0; TEMPORARY ACCESS HAS EXPIRED. ALL TARGETS HALTED.';
+                    waBtn.style.display = 'inline-block';
+                    waBtn.style.marginTop = '10px';
+                    waBtn.style.marginLeft = '0';
+                } else {
+                    banner.classList.remove('expired');
+                    let remStr = '';
+                    if (diff < 60) remStr = Math.floor(diff) + 's';
+                    else if (diff < 3600) remStr = Math.floor(diff / 60) + 'm ' + Math.floor(diff % 60) + 's';
+                    else if (diff < 86400) remStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
+                    else remStr = Math.floor(diff / 86400) + 'd ' + Math.floor((diff % 86400) / 3600) + 'h';
+                    text.innerHTML = `&#x231B; Time Remaining: ${remStr}`;
+                }
+            }
+            setInterval(updateCdt, 1000);
+            updateCdt();
+        </script>
+        {% endif %}
+
+        <!-- ─── METRICS (admin only) ──────────────────── -->
+        {% if is_admin %}
+        <div class="metrics-grid">
+            <div class="metric-card">
+                <div class="metric-label">Memory Usage</div>
+                <div class="metric-value" id="memoryUsage">--%</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-label">CPU Load</div>
+                <div class="metric-value" id="cpuUsage">--%</div>
+            </div>
+            <div class="metric-card">
+                <div class="metric-label">Active Bots</div>
+                <div class="metric-value" id="connectionsCount">--</div>
+            </div>
+        </div>
+        {% else %}
+        {% if limits %}
+        <div class="metrics-grid">
+            <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
+                <div class="metric-label" style="color:var(--text-dim);">Daily Quota Today</div>
+                <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
+                    <span style="color:var(--primary2);">{{ limits.daily_usage.count if limits.daily_usage else '0'
+                        }}</span>
+                    <span style="color:var(--text-dim); font-size: 0.8rem;">/ {{ limits.max_targets_per_day if
+                        limits.max_targets_per_day else '&#8734;' }}</span>
+                </div>
+            </div>
+            <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
+                <div class="metric-label" style="color:var(--text-dim);">Max Concurrent</div>
+                <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
+                    {{ limits.max_concurrent_targets if limits.max_concurrent_targets else '&#8734;' }}
+                </div>
+            </div>
+            <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
+                <div class="metric-label" style="color:var(--text-dim);">Max Allowed Time</div>
+                <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
+                    {{ limits.max_duration_per_target ~ ' min' if limits.max_duration_per_target else '&#8734;' }}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+        {% endif %}
+
+        <!-- ─── COMMAND PANEL ─────────────────────────── -->
+        <div class="glass-panel">
+            <div class="input-group">
+                <div style="flex: 1; display: flex; gap: 10px; min-width: 250px;">
+                    <input type="text" id="newTargetId" placeholder="Enter Target UID..." style="flex: 3;">
+                    <div style="flex: 1.5; display: flex; gap: 0;">
+                        <input type="number" id="targetDuration" placeholder="Time"
+                            style="flex: 1; background: rgba(0,255,65,0.04); border: 1px solid var(--border); color: var(--primary2); padding: 13px; border-radius: 3px 0 0 3px; font-family: var(--font); outline: none; border-right: none;"
+                            title="Duration value">
+                        <select id="durationUnit"
+                            style="flex: 1; background: rgba(0,255,65,0.08); border: 1px solid var(--border); color: var(--primary2); padding: 5px; border-radius: 0 3px 3px 0; font-family: var(--font); outline: none;">
+                            <option value="1">Min</option>
+                            <option value="60">Hour</option>
+                            <option value="1440">Day</option>
+                        </select>
+                    </div>
+                </div>
+                <button class="btn" onclick="addTarget()">&#x25B6; Deploy Target</button>
+                <button class="btn btn-danger" onclick="stopAll()">&#x25A0; Halt All</button>
+            </div>
+            <div class="target-list" id="targetList"></div>
+        </div>
+
+        <!-- ─── BENGALI INSTRUCTIONS ───────────────────── -->
+        <div class="glass-panel" style="margin-top: 20px; padding: 20px 25px;">
+            <h3 style="color: var(--primary2); font-size: 0.85rem; margin-bottom: 12px; letter-spacing: 1.5px;">//
+                ব্যবহার নির্দেশিকা</h3>
+            <ul style="color: var(--text-dim); font-size: 0.75rem; line-height: 1.8; padding-left: 20px; margin: 0;">
+                <li>প্রথমে <strong>Target UID</strong> বক্সে আপনার কাঙ্খিত UID লিখুন।</li>
+                <li>কতক্ষণের জন্য স্প্যাম করতে চান তার <strong>Time</strong> (Minute/Hour/Day) নির্বাচন করুন।</li>
+                <li><strong>Deploy Target</strong> বাটনে ক্লিক করে কার্যক্রম শুরু করুন।</li>
+                <li>সবগুলো টার্গেট একসাথে বন্ধ করতে <strong>Halt All</strong> বাটনে ক্লিক করুন।</li>
+            </ul>
+        </div>
+
+        {% endif %}
+
+        <!-- ─── SOCIAL FOOTER (Global) ─────────────────── -->
+        <div class="social-footer" style="margin-top: 40px; width: 100%; max-width: 1000px; z-index: 10;">
+            <p class="social-footer-label">// CONNECT WITH HUKEX</p>
+            <div class="social-grid">
+                <a href="https://www.youtube.com/@hukexff" target="_blank" class="social-link">
+                    <div class="social-icon" style="background:#fff;">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="#ff0000">
+                            <path
+                                d="M19.615 3.184c-3.604-.246-11.631-.245-15.23 0-3.897.266-4.356 2.62-4.385 8.816.029 6.185.484 8.549 4.385 8.816 3.6.245 11.626.246 15.23 0 3.897-.266 4.356-2.62 4.385-8.816-.029-6.185-.484-8.549-4.385-8.816zm-10.615 12.816v-8l8 3.993-8 4.007z" />
+                        </svg>
+                    </div>
+                    YouTube
+                </a>
+                <a href="https://tiktok.com/@hukexff" target="_blank" class="social-link">
+                    <div class="social-icon" style="background:#000; border:1px solid rgba(255,255,255,0.15);">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="#fff"
+                            style="filter: drop-shadow(1.5px 1.5px 0px #ff0050) drop-shadow(-1.5px -1.5px 0px #00f2fe);">
+                            <path
+                                d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93v7.2c0 1.96-.5 3.92-1.85 5.38-1.56 1.7-4.04 2.26-6.17 1.58-2.67-.84-4.37-3.66-3.83-6.42.43-2.19 2.05-3.9 4.15-4.43 1.83-.46 3.79-.1 5.37.95v-4.34c-1.22-.65-2.61-.88-3.98-.81-2.03.11-4.01 1.05-5.26 2.65-1.52 1.95-1.8 4.6-.74 6.83 1.25 2.65 4.31 4.12 7.15 3.42 2.61-.63 4.54-3.08 4.54-5.78s-.01-11.83-.01-11.83c0-.01.01-1.46.01-1.46z" />
+                        </svg>
+                    </div>
+                    TikTok
+                </a>
+                <a href="https://discord.gg/2WJfUDpQuA" target="_blank" class="social-link">
+                    <div class="social-icon" style="background:#5865F2;">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff">
+                            <path
+                                d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515a.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0a12.64 12.64 0 0 0-.617-1.25a.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057a19.9 19.9 0 0 0 5.993 3.03a.078.078 0 0 0 .084-.028a14.09 14.09 0 0 0 1.226-1.994a.076.076 0 0 0-.041-.106a13.107 13.107 0 0 1-1.872-.892a.077.077 0 0 1-.008-.128a10.2 10.2 0 0 0 .372-.292a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127a12.299 12.299 0 0 1-1.873.892a.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028a19.839 19.839 0 0 0 6.002-3.03a.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.956-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419c0-1.333.955-2.419 2.157-2.419c1.21 0 2.176 1.096 2.157 2.42c0 1.333-.946 2.418-2.157 2.418z" />
+                        </svg>
+                    </div>
+                    Discord
+                </a>
+                <a href="https://wa.me/8801907540642" target="_blank" class="social-link">
+                    <div class="social-icon" style="background:#25d366;">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="#fff">
+                            <path
+                                d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.414 0 .004 5.412.001 12.049c0 2.123.554 4.197 1.607 6.06L0 24l6.089-1.597a11.801 11.801 0 005.955 1.598h.005c6.637 0 12.048-5.414 12.051-12.051a11.75 11.75 0 00-3.525-8.431z" />
+                        </svg>
+                    </div>
+                    WhatsApp
+                </a>
+            </div>
+        </div>
+    </div><!-- /page-wrap -->
+
+    <!-- Edit Duration Modal -->
+    <div id="limitWarningModal" class="modal-overlay">
+        <div class="modal-card theme-warn" style="max-width:400px; padding:30px; border-color: var(--warn);">
+            <div class="modal-title" style="color:var(--warn);">
+                <span>&#x26A0;</span> সিস্টেম লিমিট অ্যালার্ট
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.8rem; line-height: 1.6; color: #fff;">
+                    আপনার অ্যাকাউন্টের নির্ধারিত লিমিট শেষ হয়ে গেছে বা অতিক্রান্ত হয়েছে। নতুন স্প্যাম টার্গেট অ্যাড করতে
+                    হলে আপনাকে লিমিট বাড়াতে হবে।
+                </p>
+                <div style="background: rgba(255, 180, 0, 0.1); border-left: 3px solid var(--warn); padding: 10px; margin-top: 10px; font-size: 0.75rem; color: var(--warn);"
+                    id="limitReasonText">
+                    Reason
+                </div>
+                <p style="font-size: 0.75rem; color: var(--text-dim); margin-top: 15px;">
+                    লিমিট বাড়াতে বা আপডেট করতে দয়া করে অ্যাডমিনের সাথে যোগাযোগ করুন।
+                </p>
+                <div class="modal-actions" style="margin-top: 20px;">
+                    <button class="modal-btn cancel"
+                        onclick="document.getElementById('limitWarningModal').style.display='none'">CLOSE</button>
+                    <a href="https://wa.me/8801907540642" target="_blank" class="modal-btn"
+                        style="color:var(--warn); border-color:var(--warn); text-align:center; text-decoration:none;">CONTACT
+                        ADMIN</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Duration Modal -->
+    <div id="editModal" class="modal-overlay">
+        <div class="modal-card">
+            <div class="modal-title">
+                <span>&#x23F1;</span> RECONFIGURE TEMPORAL PARAMETERS
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.7rem; color: var(--text-dim); letter-spacing: 1px;">ADJUSTING TARGET: <span
+                        id="modalTargetUid" style="color: var(--primary);">--</span></p>
+                <div class="modal-input-group">
+                    <input type="number" id="modalDurationVal" class="modal-input" placeholder="Value">
+                    <select id="modalDurationUnit" class="modal-select">
+                        <option value="1">Min</option>
+                        <option value="60">Hour</option>
+                        <option value="1440">Day</option>
+                    </select>
+                </div>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" onclick="closeEditModal()">CANCEL</button>
+                    <button class="modal-btn" onclick="confirmEdit()">CONFIRM</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        /* ─── MATRIX RAIN ───────────────────────────────────── */
+        (function () {
+            const canvas = document.getElementById('matrix-canvas');
+            const ctx = canvas.getContext('2d');
+            const chars = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF<>/\\|{}[]';
+            let cols, drops;
+
+            function resize() {
+                canvas.width = window.innerWidth;
+                canvas.height = window.innerHeight;
+                cols = Math.floor(canvas.width / 18);
+                drops = Array(cols).fill(1);
+            }
+            resize();
+            window.addEventListener('resize', resize);
+
+            function draw() {
+                ctx.fillStyle = 'rgba(2,4,8,0.05)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.font = '14px Share Tech Mono';
+                for (let i = 0; i < drops.length; i++) {
+                    const bright = Math.random() > 0.95;
+                    ctx.fillStyle = bright ? '#ffffff' : '#00ff41';
+                    ctx.shadowColor = '#00ff41';
+                    ctx.shadowBlur = bright ? 8 : 4;
+                    const ch = chars[Math.floor(Math.random() * chars.length)];
+                    ctx.fillText(ch, i * 18, drops[i] * 18);
+                    if (drops[i] * 18 > canvas.height && Math.random() > 0.975) drops[i] = 0;
+                    drops[i]++;
+                }
+            }
+            setInterval(draw, 45);
+        })();
+
+        /* ─── TARGET LIST ───────────────────────────────────── */
+        function updateTargets() {
+            if (!document.getElementById('targetList')) return;
+            fetch('/api/targets')
+                .then(r => r.json())
+                .then(d => {
+                    const list = document.getElementById('targetList');
+
+                    const totalTargets = d.targets ? d.targets.length : 0;
+                    const el = document.getElementById('totalTargets');
+                    if (el) {
+                        const current = parseInt(el.textContent.replace(/,/g, '')) || 0;
+                        if (current !== totalTargets) animateValue(el, current, totalTargets, 1000);
+                    }
+
+                    if (!d.targets || d.targets.length === 0) {
+                        list.innerHTML = '<div class="empty-state">No active operations. Awaiting target coordinates...</div>';
+                        return;
+                    }
+
+                    d.targets.sort((a, b) => {
+                        let tA = a.start_time ? new Date(a.start_time).getTime() : 0;
+                        let tB = b.start_time ? new Date(b.start_time).getTime() : 0;
+                        return tB - tA;
+                    });
+
+                    list.innerHTML = d.targets.map(t => {
+                        let uptimeStr = '--';
+                        if (t.start_time) {
+                            const diff = Math.floor((new Date() - new Date(t.start_time)) / 1000);
+                            if (diff < 60) uptimeStr = diff + 's';
+                            else if (diff < 3600) uptimeStr = Math.floor(diff / 60) + 'm ' + (diff % 60) + 's';
+                            else uptimeStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
+                        }
+
+                        let durationStr = '';
+                        if (t.remaining_seconds !== null) {
+                            const rem = t.remaining_seconds;
+                            let remStr = '';
+                            if (rem < 60) remStr = rem + 's';
+                            else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
+                            else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
+                            else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+
+                            durationStr = `<span class="user-badge" style="border-color: var(--warn); color: var(--warn); margin-left:8px;">⏳ ${remStr} left</span>`;
+                        }
+
+                        let userBadge = '';
+                        if (t.added_by) {
+                            userBadge = `<span class="user-badge">&#x1F464; ${t.added_by.split('@')[0]}</span>`;
+                        }
+
+                        const isActive = t.status === 'active';
+                        return `
+                        <div class="target-item ${isActive ? '' : 'inactive'}">
+                            <span class="uid-tag">
+                                <div class="status-dot" title="${t.status}"></div>
+                                UID: ${t.uid} ${userBadge} ${durationStr}
+                            </span>
+                            <div class="target-actions">
+                                <span class="uptime-tag">&#x23F1; ${uptimeStr}</span>
+                                <button class="btn btn-sm" style="border-color: var(--primary2); color: var(--primary2); margin-right: 5px;" 
+                                    onclick="openEditModal('${t.uid}', ${t.duration || 'null'})" title="Edit Duration">✏️</button>
+                                <button class="btn btn-sm ${isActive ? 'btn-danger' : ''}"
+                                    onclick="fetch('/${isActive ? 'stop' : 'spam'}?user_id=${t.uid}').then(updateTargets)">
+                                    ${isActive ? 'HALT' : 'RESUME'}
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                    }).join('');
+                }).catch(console.error);
+        }
+
+        function addTarget() {
+            const uid = document.getElementById('newTargetId');
+            const dur = document.getElementById('targetDuration');
+            const unit = document.getElementById('durationUnit');
+            if (!uid || !uid.value.trim()) return;
+
+            let url = '/spam?user_id=' + uid.value.trim();
+            if (dur && dur.value) {
+                const totalMins = Math.floor(parseFloat(dur.value) * parseInt(unit.value || 1));
+                url += '&duration=' + totalMins;
+            }
+
+            fetch(url).then(r => r.json()).then(d => {
+                if (d.status === 'error' && d.message) {
+                    if (d.message.includes('block:')) {
+                        document.getElementById('limitReasonText').innerText = d.message;
+                        document.getElementById('limitWarningModal').style.display = 'flex';
+                    } else {
+                        alert(d.message);
+                    }
+                } else {
+                    updateTargets();
+                }
+            }).catch(e => {
+                updateTargets();
+            });
+            uid.value = '';
+            if (dur) dur.value = '';
+        }
+
+        let currentEditUid = null;
+
+        function openEditModal(uid, currentMinutes) {
+            currentEditUid = uid;
+            document.getElementById('modalTargetUid').textContent = uid;
+
+            const valInput = document.getElementById('modalDurationVal');
+            const unitSelect = document.getElementById('modalDurationUnit');
+
+            if (currentMinutes === null || currentMinutes === 0) {
+                valInput.value = '';
+                unitSelect.value = '1';
+            } else if (currentMinutes % 1440 === 0) {
+                valInput.value = currentMinutes / 1440;
+                unitSelect.value = '1440';
+            } else if (currentMinutes % 60 === 0) {
+                valInput.value = currentMinutes / 60;
+                unitSelect.value = '60';
+            } else {
+                valInput.value = currentMinutes;
+                unitSelect.value = '1';
+            }
+
+            document.getElementById('editModal').style.display = 'flex';
+        }
+
+        function closeEditModal() {
+            document.getElementById('editModal').style.display = 'none';
+            currentEditUid = null;
+        }
+
+        function confirmEdit() {
+            if (!currentEditUid) return;
+            const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
+            const unit = parseInt(document.getElementById('modalDurationUnit').value);
+            const totalMins = Math.floor(val * unit);
+
+            fetch('/api/edit_duration', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
+            }).then(r => r.json()).then(d => {
+                if (d.status === 'success') {
+                    updateTargets();
+                    closeEditModal();
+                } else {
+                    alert(d.message);
+                }
+            });
+        }
+
+        // Close modal on click outside
+        window.onclick = function (event) {
+            const modal = document.getElementById('editModal');
+            if (event.target == modal) closeEditModal();
+        }
+
+        const uidInput = document.getElementById('newTargetId');
+        if (uidInput) uidInput.addEventListener('keypress', e => { if (e.key === 'Enter') addTarget(); });
+
+        function stopAll() {
+            fetch('/api/targets')
+                .then(r => r.json())
+                .then(d => {
+                    if (d.targets) {
+                        const active = d.targets.filter(t => t.status === 'active');
+                        Promise.all(active.map(t => fetch('/stop?user_id=' + t.uid))).then(updateTargets);
+                    }
+                });
+        }
+
+        function updateMetrics() {
+            fetch('/api/metrics')
+                .then(r => r.json())
+                .then(d => {
+                    const m = d.metrics;
+                    document.getElementById('memoryUsage').textContent = m.memory_usage + '%';
+                    document.getElementById('cpuUsage').textContent = m.cpu_usage + '%';
+                    document.getElementById('connectionsCount').textContent = m.active_connections;
+                }).catch(console.error);
+        }
+
+        function animateValue(obj, start, end, duration) {
+            let startTimestamp = null;
+            const step = ts => {
+                if (!startTimestamp) startTimestamp = ts;
+                const progress = Math.min((ts - startTimestamp) / duration, 1);
+                obj.textContent = Math.floor(progress * (end - start) + start).toLocaleString();
+                if (progress < 1) window.requestAnimationFrame(step);
+            };
+            window.requestAnimationFrame(step);
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            updateTargets();
+            updateMetrics();
+            setInterval(() => { updateTargets(); updateMetrics(); }, 3000);
+        });
+    </script>
+</body>
+
+</html>
