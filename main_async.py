@@ -1655,7 +1655,8 @@ async def StarT_SerVer():
     log("   🤖 FREE FIRE AUTO SPAM BOT - ASYNC VERSION")
     log("=" * 50)
     log(f"📦 Loaded {len(ACCOUNTS)} accounts")
-    log("🌐 Starting API on http://0.0.0.0:5000")
+    port = int(os.environ.get('PORT', 5000))
+    log(f"🌐 Starting API on http://0.0.0.0:{port}")
     log("🔍 Starting 24/7 health monitoring")
     log("=" * 50)
     
@@ -1665,10 +1666,13 @@ async def StarT_SerVer():
     
     # Start account loading in background
     asyncio.create_task(background_account_loader())
-    asyncio.create_task(console_input_listener())
+    
+    # Only run console listener if not on Render (headless server)
+    if not os.environ.get('RENDER'):
+        asyncio.create_task(console_input_listener())
     
     # Start Quart app immediately
-    await app.run_task(host='0.0.0.0', port=5000, debug=False)
+    await app.run_task(host='0.0.0.0', port=port, debug=False)
 
 if __name__ == "__main__":
     try:
