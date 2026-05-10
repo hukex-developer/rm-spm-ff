@@ -98,7 +98,7 @@ def save_user_data():
 load_user_data()
 
 app = Quart(__name__, template_folder='website')
-app.secret_key = secrets.token_hex(32)
+app.secret_key = os.environ.get('SECRET_KEY', 'hukex_secure_static_key_9918237')
 
 # ==================== AUTO SPAM CHECKER (UID STATUS MONITOR) ====================
 
