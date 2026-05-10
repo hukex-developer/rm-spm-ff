@@ -1,0 +1,46 @@
+{
+    "banned": [],
+    "approved": {
+        "barakartun@gmail.com": {
+            "access_expiry": null,
+            "max_concurrent_targets": 1,
+            "max_targets_per_day": 1,
+            "max_duration_per_target": 1,
+            "daily_usage": {
+                "date": "",
+                "count": 0
+            }
+        },
+        "riya4569020@gmail.com": {
+            "access_expiry": "2026-05-11T19:55:59.989Z",
+            "max_concurrent_targets": 1,
+            "max_targets_per_day": 1,
+            "max_duration_per_target": 1,
+            "daily_usage": {
+                "date": "",
+                "count": 0
+            }
+        }
+    },
+    "pending": {},
+    "messages": {
+        "riya4569020@gmail.com": "good day"
+    },
+    "logged_in": {
+        "xex4569020@gmail.com": {
+            "name": "XEX",
+            "picture": "https://lh3.googleusercontent.com/a/ACg8ocIBgI5sfLen1gjljgDIurn0XiNy8VLyiJGiAkqPNALIbZAwyQ=s96-c",
+            "last_seen": "2026-05-11T02:05:53.377065"
+        },
+        "barakartun@gmail.com": {
+            "name": "Md Emon",
+            "picture": "https://lh3.googleusercontent.com/a/ACg8ocJMhFPIYgtaI30SbytwjjkNUlaOAPozyz-_VgKISwpxAlS16A=s96-c",
+            "last_seen": "2026-05-11T01:47:38.012013"
+        },
+        "riya4569020@gmail.com": {
+            "name": "Riya Islam",
+            "picture": "https://lh3.googleusercontent.com/a/ACg8ocJPtIjAOkZ2P86CsCugZYgONdB0ums5Pf4_JuGZiIeQVa-O_g=s96-c",
+            "last_seen": "2026-05-11T02:04:42.789172"
+        }
+    }
+}
