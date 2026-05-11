@@ -601,7 +601,7 @@ def load_user_data():
     global banned_users, approved_users, pending_approvals, user_messages, logged_in_users, USER_DB_LOADED
     
     # 1. Try MongoDB first (if configured)
-    if mongo_db:
+    if mongo_db is not None:
         try:
             doc = mongo_db.settings.find_one({'_id': 'user_data'})
             if doc:
@@ -619,7 +619,7 @@ def load_user_data():
             log(f"⚠️ Error loading from MongoDB: {e}")
 
     # 2. Try Firestore next
-    if db:
+    if db is not None:
         try:
             doc_ref = db.collection('settings').document('user_data')
             doc = doc_ref.get()
@@ -682,7 +682,7 @@ def save_user_data():
     }
 
     # 1. Save to MongoDB if available
-    if mongo_db:
+    if mongo_db is not None:
         try:
             mongo_db.settings.replace_one({'_id': 'user_data'}, data, upsert=True)
             log("🍃 User data synced to Cloud MongoDB.")
@@ -690,7 +690,7 @@ def save_user_data():
             log(f"⚠️ Error saving to MongoDB: {e}")
 
     # 2. Save to Firestore if available
-    if db:
+    if db is not None:
         try:
             db.collection('settings').document('user_data').set(data)
             log("🔥 User data synced to Cloud Firestore.")
