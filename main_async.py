@@ -1354,15 +1354,21 @@ from quart import render_template, send_from_directory
 
 @app.route('/favicon.png')
 async def favicon_png():
-    return await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+    resp = await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 @app.route('/logo.png')
 async def logo_png():
-    return await send_from_directory(os.path.join(app.root_path, 'website'), 'logo.png')
+    resp = await send_from_directory(os.path.join(app.root_path, 'website'), 'logo.png')
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 @app.route('/favicon.ico')
 async def favicon_ico():
-    return await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+    resp = await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 
 
