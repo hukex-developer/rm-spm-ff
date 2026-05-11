@@ -13,6 +13,8 @@
             --primary: #00ff41;
             --danger: #ff003c;
             --primary2: #00e5cc;
+            --warn: #ffb400;
+            --premium: #ffd700;
             --panel: rgba(0, 255, 65, 0.04);
             --border: rgba(0, 255, 65, 0.18);
             --text: #b0ffb8;
@@ -246,6 +248,215 @@
 
         .hidden {
             display: none !important;
+        }
+
+        /* ── SECTION TITLE ── */
+        .section-title {
+            font-family: var(--font-h);
+            font-size: 0.85rem;
+            font-weight: 700;
+            color: var(--primary);
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            margin-bottom: 15px;
+            padding: 12px 0;
+            border-bottom: 1px solid var(--border);
+            text-shadow: 0 0 10px rgba(0, 255, 65, 0.3);
+        }
+
+        /* ── TARGET CARDS ── */
+        .target-card {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: rgba(0, 10, 3, 0.75);
+            border: 1px solid var(--border);
+            border-left: 3px solid var(--primary);
+            border-radius: 4px;
+            padding: 18px 20px;
+            margin-bottom: 12px;
+            transition: all 0.25s ease;
+            animation: slideIn 0.3s ease-out;
+        }
+
+        .target-card:hover {
+            border-left-color: var(--danger);
+            box-shadow: 0 0 20px rgba(0, 255, 65, 0.08);
+            background: rgba(0, 15, 5, 0.85);
+        }
+
+        .card-info h3 {
+            font-family: var(--font-h);
+            font-size: 0.9rem;
+            font-weight: 700;
+            color: var(--primary);
+            letter-spacing: 2px;
+            margin-bottom: 8px;
+        }
+
+        .card-meta {
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            font-size: 0.72rem;
+            color: var(--text-dim);
+        }
+
+        .card-meta .owner {
+            color: var(--primary2);
+        }
+
+        /* ── STATUS INDICATORS ── */
+        .status-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--primary);
+            box-shadow: 0 0 8px var(--primary);
+            margin-right: 6px;
+            animation: blink 1.8s infinite;
+        }
+
+        .status-dot.offline {
+            background: var(--danger);
+            box-shadow: 0 0 8px var(--danger);
+            animation: none;
+        }
+
+        .status-active {
+            color: var(--primary);
+            font-weight: bold;
+            font-size: 0.7rem;
+            letter-spacing: 1px;
+        }
+
+        .status-inactive {
+            color: var(--danger);
+            font-weight: bold;
+            font-size: 0.7rem;
+            letter-spacing: 1px;
+        }
+
+        /* ── ACTION BUTTONS ── */
+        .btn-halt {
+            padding: 8px 16px;
+            background: transparent;
+            border: 1px solid var(--danger);
+            color: var(--danger);
+            cursor: pointer;
+            font-family: var(--font);
+            font-size: 0.68rem;
+            text-transform: uppercase;
+            letter-spacing: 1.5px;
+            border-radius: 3px;
+            transition: all 0.2s;
+        }
+
+        .btn-halt:hover {
+            background: var(--danger);
+            color: #fff;
+            box-shadow: 0 0 15px rgba(255, 0, 60, 0.4);
+        }
+
+        .btn-sm {
+            padding: 5px 12px;
+            font-family: var(--font);
+            font-size: 0.62rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border-radius: 2px;
+            cursor: pointer;
+            background: transparent;
+            transition: all 0.2s;
+        }
+
+        .btn-sm:hover {
+            filter: brightness(1.4);
+            box-shadow: 0 0 10px currentColor;
+        }
+
+        /* ── EMPTY STATE ── */
+        .empty-state {
+            text-align: center;
+            color: var(--text-dim);
+            font-size: 0.75rem;
+            letter-spacing: 1.5px;
+            padding: 25px;
+            font-style: italic;
+        }
+
+        /* ── COUNTDOWN TIMER ── */
+        .countdown-timer {
+            font-size: 0.65rem;
+            color: var(--warn);
+            letter-spacing: 1px;
+            margin-top: 3px;
+        }
+
+        /* ── ROLE BADGES ── */
+        .role-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 10px;
+            border-radius: 3px;
+            font-size: 0.58rem;
+            font-weight: bold;
+            letter-spacing: 1.5px;
+            text-transform: uppercase;
+        }
+
+        .role-badge.admin {
+            background: rgba(0, 229, 204, 0.12);
+            border: 1px solid var(--primary2);
+            color: var(--primary2);
+            text-shadow: 0 0 8px rgba(0, 229, 204, 0.4);
+        }
+
+        .role-badge.premium {
+            background: rgba(255, 215, 0, 0.1);
+            border: 1px solid var(--premium);
+            color: var(--premium);
+            text-shadow: 0 0 8px rgba(255, 215, 0, 0.4);
+        }
+
+        .role-badge.user {
+            background: rgba(0, 255, 65, 0.06);
+            border: 1px solid rgba(0, 255, 65, 0.3);
+            color: var(--primary);
+        }
+
+        /* ── ROLE SELECT DROPDOWN ── */
+        .role-select {
+            background: rgba(0, 255, 65, 0.06);
+            border: 1px solid var(--border);
+            color: var(--primary);
+            padding: 5px 8px;
+            font-family: var(--font);
+            font-size: 0.62rem;
+            outline: none;
+            border-radius: 2px;
+            cursor: pointer;
+            letter-spacing: 1px;
+        }
+
+        .role-select:focus {
+            border-color: var(--primary2);
+            box-shadow: 0 0 8px rgba(0, 229, 204, 0.3);
+        }
+
+        .role-select option {
+            background: #0a0a0a;
+            color: var(--primary);
+        }
+
+        /* ── USER ACTION BUTTONS GROUP ── */
+        .user-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
         }
 
         /* ── ANIMATIONS ── */
@@ -515,6 +726,7 @@
                     <th>User Identity</th>
                     <th>Email Address</th>
                     <th>Status</th>
+                    <th>Role</th>
                     <th>Last Active</th>
                     <th>Actions</th>
                 </tr>
@@ -710,7 +922,7 @@
             ]).then(([dUsers, dTargets]) => {
                 const list = document.getElementById('userList');
                 if (!dUsers.users || dUsers.users.length === 0) {
-                    list.innerHTML = '<tr><td colspan="5" class="empty-state">No user records found.</td></tr>';
+                    list.innerHTML = '<tr><td colspan="6" class="empty-state">No user records found.</td></tr>';
                     return;
                 }
                 const targets = dTargets.targets || [];
@@ -729,7 +941,7 @@
                 }
 
                 if (filteredUsers.length === 0) {
-                    list.innerHTML = '<tr><td colspan="5" class="empty-state">No users match the current filter.</td></tr>';
+                    list.innerHTML = '<tr><td colspan="6" class="empty-state">No users match the current filter.</td></tr>';
                     return;
                 }
 
@@ -797,18 +1009,31 @@
                             </td>
                             <td>${u.email}</td>
                             <td style="color:${statusColor}; font-weight:bold; font-size:0.65rem;">${u.status}</td>
+                            <td>
+                                ${u.role === 'ADMIN' ? '<span class="role-badge admin">&#x1F6E1; ADMIN</span>' :
+                            u.role === 'PREMIUM' ? '<span class="role-badge premium">&#x2B50; PREMIUM</span>' :
+                                '<span class="role-badge user">&#x1F464; USER</span>'}
+                                <div style="margin-top:6px;">
+                                    <select class="role-select" onclick="event.stopPropagation()" onchange="setUserRole('${u.email}', this.value)">
+                                        <option value="USER" ${u.role === 'USER' ? 'selected' : ''}>USER</option>
+                                        <option value="PREMIUM" ${u.role === 'PREMIUM' ? 'selected' : ''}>PREMIUM</option>
+                                        <option value="ADMIN" ${u.role === 'ADMIN' ? 'selected' : ''}>ADMIN</option>
+                                    </select>
+                                </div>
+                            </td>
                             <td>${date}${expiryHtml}</td>
                             <td>
+                                <div class="user-actions">
                                 ${u.banned ?
-                            `<button class="btn-unban" onclick="event.stopPropagation(); unbanUser('${u.email}')">UNBAN</button>
-                             <button class="btn-sm" style="border:1px solid #ffb400; color:#ffb400; cursor:pointer; margin-left:5px;" onclick="event.stopPropagation(); openLimitsModal('${u.email}')">LIMITS</button>` :
-                            `<button class="btn-ban" onclick="event.stopPropagation(); banUser('${u.email}')">BAN</button>
-                             <button class="btn-sm" style="border:1px solid #ffb400; color:#ffb400; cursor:pointer; margin-left:5px;" onclick="event.stopPropagation(); openLimitsModal('${u.email}')">LIMITS</button>`
+                            `<button class="btn-unban" onclick="event.stopPropagation(); unbanUser('${u.email}')">UNBAN</button>` :
+                            `<button class="btn-ban" onclick="event.stopPropagation(); banUser('${u.email}')">BAN</button>`
                         }
+                                <button class="btn-sm" style="border:1px solid var(--warn); color:var(--warn);" onclick="event.stopPropagation(); openLimitsModal('${u.email}')">LIMITS</button>
+                                </div>
                             </td>
                         </tr>
                         <tr id="${targetRowId}" class="${isExpanded}">
-                            <td colspan="5" style="padding:0; border:none;">
+                            <td colspan="6" style="padding:0; border:none;">
                                 <div style="background:rgba(0,0,0,0.5); padding:15px; border-left:3px solid var(--primary2); margin-bottom:10px;">
                                     <h4 style="color:var(--primary2); font-size:0.75rem; margin-bottom:10px;">DEPLOYED TARGETS</h4>
                                     ${targetHtml}
@@ -862,6 +1087,10 @@
                                             </select>
                                         </div>
                                     </div>
+                                    <select id="role-${a.email.replace(/[@.]/g, '_')}" class="admin-msg-input" style="margin-top:6px;">
+                                        <option value="USER">USER ROLE</option>
+                                        <option value="PREMIUM">PREMIUM ROLE</option>
+                                    </select>
                                     <input type="text" id="msg-${a.email.replace(/[@.]/g, '_')}" 
                                         class="admin-msg-input" placeholder="Custom note..." style="margin-top:6px;">
                                 </td>
@@ -885,6 +1114,7 @@
         function approveUser(email) {
             const sid = email.replace(/[@.]/g, '_');
             const msg = document.getElementById('msg-' + sid).value;
+            const role = document.getElementById('role-' + sid).value;
             const conc = document.getElementById('conc-' + sid).value;
             const daily = document.getElementById('daily-' + sid).value;
             const dur = document.getElementById('dur-' + sid).value;
@@ -907,7 +1137,7 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        email: email, message: msg,
+                        email: email, message: msg, role: role,
                         max_concurrent_targets: conc,
                         max_targets_per_day: daily,
                         max_duration_per_target: dur,
@@ -960,6 +1190,23 @@
                 }).then(r => r.json()).then(d => {
                     if (d.status === 'success') fetchUsers();
                     else showHackerAlert("ERROR", d.message, 'theme-danger');
+                });
+            });
+        }
+
+        function setUserRole(email, role) {
+            const roleLabels = { 'ADMIN': '🛡️ ADMIN', 'PREMIUM': '⭐ PREMIUM', 'USER': '👤 USER' };
+            const theme = role === 'ADMIN' ? 'theme-primary' : role === 'PREMIUM' ? 'theme-warn' : 'theme-danger';
+            showConfirm("ROLE CHANGE", `Set ${email} role to ${roleLabels[role] || role}?`, theme, () => {
+                fetch('/api/set_role', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: email, role: role })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') {
+                        showHackerAlert("ROLE UPDATED", `${email} → ${roleLabels[role] || role}`, 'theme-primary');
+                        fetchUsers();
+                    } else showHackerAlert("ERROR", d.message, 'theme-danger');
                 });
             });
         }

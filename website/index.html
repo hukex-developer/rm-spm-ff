@@ -950,6 +950,11 @@
             box-shadow: 0 0 15px rgba(255, 0, 60, 0.4);
         }
 
+        .login-container.banned-box {
+            border-color: var(--danger) !important;
+            background: rgba(255, 0, 60, 0.05) !important;
+        }
+
         /* ── RESPONSIVE ────────────────────────────────── */
         @media (max-width: 600px) {
             h1 {
@@ -975,8 +980,7 @@
 
         {% if not user %}
         <!-- ─── LOGIN ─────────────────────────────────── -->
-        <div class="login-container {% if banned %}banned-box{% endif %}"
-            style="{% if banned %}border-color: var(--danger); background: rgba(255,0,60,0.05);{% endif %}">
+        <div class="login-container {% if banned %}banned-box{% endif %}">
 
             {% if banned %}
             <div class="login-warning"
@@ -1040,7 +1044,7 @@
             </div>
             {% endif %}
 
-            <p class="login-footer-note">&#xa9; 2025 HUKEX NETWORK &nbsp;|&nbsp; FREE FIRE BOT SUITE</p>
+            <p class="login-footer-note">&#xa9; 2026 HUKEX NETWORK &nbsp;|&nbsp; FREE FIRE BOT SUITE</p>
 
         </div>
 
@@ -1062,11 +1066,31 @@
                         style="display:none; position:absolute; top:-4px; right:-4px; width:10px; height:10px; background:var(--danger); border-radius:50%; box-shadow:0 0 8px var(--danger); animation:blink 1s infinite;"></span>
                 </a>
                 {% endif %}
-                <span class="user-name">{{ user.get('name', 'Operator') }}</span>
+                <div
+                    style="text-align: right; margin-right: 12px; display: flex; flex-direction: column; align-items: flex-end;">
+                    <span class="user-name" style="color:var(--primary); font-weight: bold;">{{ user.get('name',
+                        'Operator') }}</span>
+                    <div style="margin-top: 4px; display: flex; gap: 5px;">
+                        {% if role == 'ADMIN' %}
+                        <span class="user-badge"
+                            style="background: rgba(255, 0, 60, 0.15); border-color: var(--danger); color: var(--danger); font-size: 0.6rem; padding: 1px 6px;">&#x1F6E1;
+                            ADMIN</span>
+                        {% elif role == 'PREMIUM' %}
+                        <span class="user-badge"
+                            style="background: rgba(255, 204, 0, 0.15); border-color: var(--warn); color: var(--warn); font-size: 0.6rem; padding: 1px 6px;">&#x2B50;
+                            PREMIUM</span>
+                        {% else %}
+                        <span class="user-badge"
+                            style="background: rgba(0, 255, 65, 0.15); border-color: var(--primary); color: var(--primary); font-size: 0.6rem; padding: 1px 6px;">&#x1F464;
+                            USER</span>
+                        {% endif %}
+                    </div>
+                </div>
                 {% if user.get('picture') %}
-                <img src="{{ user['picture'] }}" alt="Profile" referrerpolicy="no-referrer">
+                <img src="{{ user['picture'] }}" alt="Profile" referrerpolicy="no-referrer"
+                    style="width: 38px; height: 38px; border-radius: 50%; border: 2px solid var(--primary); box-shadow: 0 0 10px rgba(0,255,65,0.3);">
                 {% else %}
-                <div class="avatar-fallback">{{ user.get('name', 'U')[0] }}</div>
+                <div class="avatar-fallback" style="width: 38px; height: 38px;">{{ user.get('name', 'U')[0] }}</div>
                 {% endif %}
                 <script>
                     function checkApprovals() {
@@ -1145,22 +1169,27 @@
             <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
                 <div class="metric-label" style="color:var(--text-dim);">Daily Quota Today</div>
                 <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
-                    <span style="color:var(--primary2);">{{ limits.daily_usage.count if limits.daily_usage else '0'
+                    <span style="color:var(--primary2);">{{ limits.daily_usage.count if (limits and limits.daily_usage)
+                        else '0'
                         }}</span>
-                    <span style="color:var(--text-dim); font-size: 0.8rem;">/ {{ limits.max_targets_per_day if
-                        limits.max_targets_per_day else '&#8734;' }}</span>
+                    <span style="color:var(--text-dim); font-size: 0.8rem;">/ {{ '∞'|safe if (role == 'PREMIUM' or role
+                        == 'ADMIN') else ('50' if role == 'USER' else (limits.max_targets_per_day if
+                        limits.max_targets_per_day else '∞'|safe)) }}</span>
                 </div>
             </div>
             <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
                 <div class="metric-label" style="color:var(--text-dim);">Max Concurrent</div>
                 <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
-                    {{ limits.max_concurrent_targets if limits.max_concurrent_targets else '&#8734;' }}
+                    {{ '∞'|safe if (role == 'PREMIUM' or role == 'ADMIN') else ('3' if role == 'USER' else
+                    (limits.max_concurrent_targets if (limits and limits.max_concurrent_targets) else '∞'|safe)) }}
                 </div>
             </div>
             <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
                 <div class="metric-label" style="color:var(--text-dim);">Max Allowed Time</div>
                 <div class="metric-value" style="font-size: 1.1rem; margin-top:8px;">
-                    {{ limits.max_duration_per_target ~ ' min' if limits.max_duration_per_target else '&#8734;' }}
+                    {{ '∞'|safe if (role == 'PREMIUM' or role == 'ADMIN') else ('1 min' if role == 'USER' else
+                    (limits.max_duration_per_target ~ ' min' if (limits and limits.max_duration_per_target) else
+                    '∞'|safe)) }}
                 </div>
             </div>
         </div>
@@ -1172,12 +1201,16 @@
             <div class="input-group">
                 <div style="flex: 1; display: flex; gap: 10px; min-width: 250px;">
                     <input type="text" id="newTargetId" placeholder="Enter Target UID..." style="flex: 3;">
-                    <div style="flex: 1.5; display: flex; gap: 0;">
+                    <div style="flex: 1.5; display: flex; gap: 0;" {% if role=='USER'
+                        %}onclick="document.getElementById('limitReasonText').innerText='Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!'; document.getElementById('limitWarningModal').style.display='flex';"
+                        {% endif %}>
                         <input type="number" id="targetDuration" placeholder="Time"
                             style="flex: 1; background: rgba(0,255,65,0.04); border: 1px solid var(--border); color: var(--primary2); padding: 13px; border-radius: 3px 0 0 3px; font-family: var(--font); outline: none; border-right: none;"
-                            title="Duration value">
+                            title="Duration value" {% if role=='USER' %}value="1" readonly class="locked-input" {% endif
+                            %}>
                         <select id="durationUnit"
-                            style="flex: 1; background: rgba(0,255,65,0.08); border: 1px solid var(--border); color: var(--primary2); padding: 5px; border-radius: 0 3px 3px 0; font-family: var(--font); outline: none;">
+                            style="flex: 1; background: rgba(0,255,65,0.08); border: 1px solid var(--border); color: var(--primary2); padding: 5px; border-radius: 0 3px 3px 0; font-family: var(--font); outline: none;"
+                            {% if role=='USER' %}disabled class="locked-input" {% endif %}>
                             <option value="1">Min</option>
                             <option value="60">Hour</option>
                             <option value="1440">Day</option>
@@ -1288,110 +1321,116 @@
                 <p style="font-size: 0.7rem; color: var(--text-dim); letter-spacing: 1px;">ADJUSTING TARGET: <span
                         id="modalTargetUid" style="color: var(--primary);">--</span></p>
                 <div class="modal-input-group">
-                    <input type="number" id="modalDurationVal" class="modal-input" placeholder="Value">
-                    <select id="modalDurationUnit" class="modal-select">
-                        <option value="1">Min</option>
-                        <option value="60">Hour</option>
-                        <option value="1440">Day</option>
-                    </select>
-                </div>
-                <div class="modal-actions">
-                    <button class="modal-btn cancel" onclick="closeEditModal()">CANCEL</button>
-                    <button class="modal-btn" onclick="confirmEdit()">CONFIRM</button>
+                    <div id="durationInputsWrapper" style="display: flex; gap: 8px; flex: 1;" {% if role=='USER'
+                        %}onclick="document.getElementById('limitReasonText').innerText='Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!'; document.getElementById('limitWarningModal').style.display='flex';"
+                        {% endif %}>
+                        <input type="number" id="modalDurationVal" class="modal-input" placeholder="Value" {% if
+                            role=='USER' %}value="1" readonly class="locked-input" {% endif %}>
+                        <select id="modalDurationUnit" class="modal-select" {% if role=='USER' %}disabled
+                            class="locked-input" {% endif %}>
+                            <option value="1">Min</option>
+                            <option value="60">Hour</option>
+                            <option value="1440">Day</option>
+                        </select>
+                    </div>
+                    <div class="modal-actions">
+                        <button class="modal-btn cancel" onclick="closeEditModal()">CANCEL</button>
+                        <button class="modal-btn" onclick="confirmEdit()">CONFIRM</button>
+                    </div>
                 </div>
             </div>
         </div>
-    </div>
 
-    <script>
-        /* ─── MATRIX RAIN ───────────────────────────────────── */
-        (function () {
-            const canvas = document.getElementById('matrix-canvas');
-            const ctx = canvas.getContext('2d');
-            const chars = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF<>/\\|{}[]';
-            let cols, drops;
+        <script>
+            /* ─── MATRIX RAIN ───────────────────────────────────── */
+            (function () {
+                const canvas = document.getElementById('matrix-canvas');
+                const ctx = canvas.getContext('2d');
+                const chars = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン0123456789ABCDEF<>/\\|{}[]';
+                let cols, drops;
 
-            function resize() {
-                canvas.width = window.innerWidth;
-                canvas.height = window.innerHeight;
-                cols = Math.floor(canvas.width / 18);
-                drops = Array(cols).fill(1);
-            }
-            resize();
-            window.addEventListener('resize', resize);
-
-            function draw() {
-                ctx.fillStyle = 'rgba(2,4,8,0.05)';
-                ctx.fillRect(0, 0, canvas.width, canvas.height);
-                ctx.font = '14px Share Tech Mono';
-                for (let i = 0; i < drops.length; i++) {
-                    const bright = Math.random() > 0.95;
-                    ctx.fillStyle = bright ? '#ffffff' : '#00ff41';
-                    ctx.shadowColor = '#00ff41';
-                    ctx.shadowBlur = bright ? 8 : 4;
-                    const ch = chars[Math.floor(Math.random() * chars.length)];
-                    ctx.fillText(ch, i * 18, drops[i] * 18);
-                    if (drops[i] * 18 > canvas.height && Math.random() > 0.975) drops[i] = 0;
-                    drops[i]++;
+                function resize() {
+                    canvas.width = window.innerWidth;
+                    canvas.height = window.innerHeight;
+                    cols = Math.floor(canvas.width / 18);
+                    drops = Array(cols).fill(1);
                 }
-            }
-            setInterval(draw, 45);
-        })();
+                resize();
+                window.addEventListener('resize', resize);
 
-        /* ─── TARGET LIST ───────────────────────────────────── */
-        function updateTargets() {
-            if (!document.getElementById('targetList')) return;
-            fetch('/api/targets')
-                .then(r => r.json())
-                .then(d => {
-                    const list = document.getElementById('targetList');
-
-                    const totalTargets = d.targets ? d.targets.length : 0;
-                    const el = document.getElementById('totalTargets');
-                    if (el) {
-                        const current = parseInt(el.textContent.replace(/,/g, '')) || 0;
-                        if (current !== totalTargets) animateValue(el, current, totalTargets, 1000);
+                function draw() {
+                    ctx.fillStyle = 'rgba(2,4,8,0.05)';
+                    ctx.fillRect(0, 0, canvas.width, canvas.height);
+                    ctx.font = '14px Share Tech Mono';
+                    for (let i = 0; i < drops.length; i++) {
+                        const bright = Math.random() > 0.95;
+                        ctx.fillStyle = bright ? '#ffffff' : '#00ff41';
+                        ctx.shadowColor = '#00ff41';
+                        ctx.shadowBlur = bright ? 8 : 4;
+                        const ch = chars[Math.floor(Math.random() * chars.length)];
+                        ctx.fillText(ch, i * 18, drops[i] * 18);
+                        if (drops[i] * 18 > canvas.height && Math.random() > 0.975) drops[i] = 0;
+                        drops[i]++;
                     }
+                }
+                setInterval(draw, 45);
+            })();
 
-                    if (!d.targets || d.targets.length === 0) {
-                        list.innerHTML = '<div class="empty-state">No active operations. Awaiting target coordinates...</div>';
-                        return;
-                    }
+            /* ─── TARGET LIST ───────────────────────────────────── */
+            function updateTargets() {
+                if (!document.getElementById('targetList')) return;
+                fetch('/api/targets')
+                    .then(r => r.json())
+                    .then(d => {
+                        const list = document.getElementById('targetList');
 
-                    d.targets.sort((a, b) => {
-                        let tA = a.start_time ? new Date(a.start_time).getTime() : 0;
-                        let tB = b.start_time ? new Date(b.start_time).getTime() : 0;
-                        return tB - tA;
-                    });
-
-                    list.innerHTML = d.targets.map(t => {
-                        let uptimeStr = '--';
-                        if (t.start_time) {
-                            const diff = Math.floor((new Date() - new Date(t.start_time)) / 1000);
-                            if (diff < 60) uptimeStr = diff + 's';
-                            else if (diff < 3600) uptimeStr = Math.floor(diff / 60) + 'm ' + (diff % 60) + 's';
-                            else uptimeStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
+                        const totalTargets = d.targets ? d.targets.length : 0;
+                        const el = document.getElementById('totalTargets');
+                        if (el) {
+                            const current = parseInt(el.textContent.replace(/,/g, '')) || 0;
+                            if (current !== totalTargets) animateValue(el, current, totalTargets, 1000);
                         }
 
-                        let durationStr = '';
-                        if (t.remaining_seconds !== null) {
-                            const rem = t.remaining_seconds;
-                            let remStr = '';
-                            if (rem < 60) remStr = rem + 's';
-                            else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
-                            else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
-                            else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
-
-                            durationStr = `<span class="user-badge" style="border-color: var(--warn); color: var(--warn); margin-left:8px;">⏳ ${remStr} left</span>`;
+                        if (!d.targets || d.targets.length === 0) {
+                            list.innerHTML = '<div class="empty-state">No active operations. Awaiting target coordinates...</div>';
+                            return;
                         }
 
-                        let userBadge = '';
-                        if (t.added_by) {
-                            userBadge = `<span class="user-badge">&#x1F464; ${t.added_by.split('@')[0]}</span>`;
-                        }
+                        d.targets.sort((a, b) => {
+                            let tA = a.start_time ? new Date(a.start_time).getTime() : 0;
+                            let tB = b.start_time ? new Date(b.start_time).getTime() : 0;
+                            return tB - tA;
+                        });
 
-                        const isActive = t.status === 'active';
-                        return `
+                        list.innerHTML = d.targets.map(t => {
+                            let uptimeStr = '--';
+                            if (t.start_time) {
+                                const diff = Math.floor((new Date() - new Date(t.start_time)) / 1000);
+                                if (diff < 60) uptimeStr = diff + 's';
+                                else if (diff < 3600) uptimeStr = Math.floor(diff / 60) + 'm ' + (diff % 60) + 's';
+                                else uptimeStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
+                            }
+
+                            let durationStr = '';
+                            const remSecs = t.remaining_seconds;
+                            if (remSecs !== null && remSecs !== undefined && !isNaN(parseFloat(remSecs))) {
+                                const rem = Math.max(0, parseInt(remSecs));
+                                let remStr = '';
+                                if (rem < 60) remStr = rem + 's';
+                                else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
+                                else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
+                                else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+
+                                durationStr = `<span class="user-badge" style="border-color: var(--warn); color: var(--warn); margin-left:8px;">⏳ ${remStr} left</span>`;
+                            }
+
+                            let userBadge = '';
+                            if (t.added_by) {
+                                userBadge = `<span class="user-badge">&#x1F464; ${t.added_by.split('@')[0]}</span>`;
+                            }
+
+                            const isActive = t.status === 'active';
+                            return `
                         <div class="target-item ${isActive ? '' : 'inactive'}">
                             <span class="uid-tag">
                                 <div class="status-dot" title="${t.status}"></div>
@@ -1408,139 +1447,230 @@
                             </div>
                         </div>
                     `;
-                    }).join('');
-                }).catch(console.error);
-        }
-
-        function addTarget() {
-            const uid = document.getElementById('newTargetId');
-            const dur = document.getElementById('targetDuration');
-            const unit = document.getElementById('durationUnit');
-            if (!uid || !uid.value.trim()) return;
-
-            let url = '/spam?user_id=' + uid.value.trim();
-            if (dur && dur.value) {
-                const totalMins = Math.floor(parseFloat(dur.value) * parseInt(unit.value || 1));
-                url += '&duration=' + totalMins;
+                        }).join('');
+                    }).catch(console.error);
             }
 
-            fetch(url).then(r => r.json()).then(d => {
-                if (d.status === 'error' && d.message) {
-                    if (d.message.includes('block:')) {
-                        document.getElementById('limitReasonText').innerText = d.message;
-                        document.getElementById('limitWarningModal').style.display = 'flex';
+            // Lock handling for FREE users
+            document.addEventListener('DOMContentLoaded', function () {
+                const userRole = '{{ role }}';
+                if (userRole === 'USER') {
+                    const lockedElements = document.querySelectorAll('.locked-input');
+                    lockedElements.forEach(el => {
+                        const handleLock = (e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            document.getElementById('limitReasonText').innerText = "Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!";
+                            document.getElementById('limitWarningModal').style.display = 'flex';
+                            return false;
+                        };
+                        el.addEventListener('mousedown', handleLock);
+                        el.addEventListener('click', handleLock);
+                        el.onkeydown = (e) => { e.preventDefault(); return false; };
+                    });
+                }
+            });
+
+            function addTarget() {
+                const uid = document.getElementById('newTargetId');
+                const dur = document.getElementById('targetDuration');
+                const unit = document.getElementById('durationUnit');
+                if (!uid || !uid.value.trim()) return;
+
+                // CHECK EXPIRY
+                const banner = document.getElementById('expiryBanner');
+                if (banner && banner.classList.contains('expired')) {
+                    document.getElementById('limitReasonText').innerText = "YOUR SESSION HAS EXPIRED. ACCESS DENIED.";
+                    document.getElementById('limitWarningModal').style.display = 'flex';
+                    return;
+                }
+
+                let url = '/spam?user_id=' + uid.value.trim();
+                const userRole = '{{ role }}';
+
+                if (dur && dur.value) {
+                    let val = parseFloat(dur.value);
+                    let unitVal = parseInt(unit.value || 1);
+
+                    if (userRole === 'USER') {
+                        const totalMins = Math.floor(val * unitVal);
+                        if (totalMins > 1) {
+                            // Show warning and force 1 min
+                            document.getElementById('limitReasonText').innerText = "Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!";
+                            document.getElementById('limitWarningModal').style.display = 'flex';
+                            url += '&duration=1';
+                        } else {
+                            url += '&duration=' + totalMins;
+                        }
+                    } else {
+                        const totalMins = Math.floor(val * unitVal);
+                        url += '&duration=' + totalMins;
+                    }
+                } else if (userRole === 'USER') {
+                    url += '&duration=1';
+                }
+
+                fetch(url).then(r => r.json()).then(d => {
+                    if (d.status === 'error' && d.message) {
+                        if (d.message.includes('block:')) {
+                            document.getElementById('limitReasonText').innerText = d.message;
+                            document.getElementById('limitWarningModal').style.display = 'flex';
+                        } else {
+                            alert(d.message);
+                        }
+                    } else {
+                        updateTargets();
+                    }
+                }).catch(e => {
+                    updateTargets();
+                });
+                uid.value = '';
+                if (dur) dur.value = '';
+            }
+
+            let currentEditUid = null;
+
+            function openEditModal(uid, currentMinutes) {
+                currentEditUid = uid;
+                document.getElementById('modalTargetUid').textContent = uid;
+
+                const valInput = document.getElementById('modalDurationVal');
+                const unitSelect = document.getElementById('modalDurationUnit');
+
+                if (currentMinutes === null || currentMinutes === 0) {
+                    valInput.value = '';
+                    unitSelect.value = '1';
+                } else if (currentMinutes % 1440 === 0) {
+                    valInput.value = currentMinutes / 1440;
+                    unitSelect.value = '1440';
+                } else if (currentMinutes % 60 === 0) {
+                    valInput.value = currentMinutes / 60;
+                    unitSelect.value = '60';
+                } else {
+                    valInput.value = currentMinutes;
+                    unitSelect.value = '1';
+                }
+
+                document.getElementById('editModal').style.display = 'flex';
+
+                // Lock for FREE users
+                const userRole = '{{ role }}';
+                if (userRole === 'USER') {
+                    valInput.value = '1';
+                    unitSelect.value = '1';
+                    valInput.disabled = true;
+                    unitSelect.disabled = true;
+                    document.getElementById('modalTargetUid').innerHTML += ' <span style="color:var(--warn); font-size:0.6rem;">(FREE LIMIT: 1 MIN)</span>';
+                } else {
+                    valInput.disabled = false;
+                    unitSelect.disabled = false;
+                }
+            }
+
+            function closeEditModal() {
+                document.getElementById('editModal').style.display = 'none';
+                currentEditUid = null;
+            }
+
+            function confirmEdit() {
+                if (!currentEditUid) return;
+
+                // CHECK EXPIRY
+                const banner = document.getElementById('expiryBanner');
+                if (banner && banner.classList.contains('expired')) {
+                    document.getElementById('limitReasonText').innerText = "YOUR SESSION HAS EXPIRED. ACCESS DENIED.";
+                    document.getElementById('limitWarningModal').style.display = 'flex';
+                    closeEditModal();
+                    return;
+                }
+
+                const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
+                const unit = parseInt(document.getElementById('modalDurationUnit').value);
+                const totalMins = Math.floor(val * unit);
+
+                fetch('/api/edit_duration', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
+                }).then(r => r.json()).then(d => {
+                    if (d.status === 'success') {
+                        updateTargets();
+                        closeEditModal();
                     } else {
                         alert(d.message);
                     }
-                } else {
-                    updateTargets();
-                }
-            }).catch(e => {
-                updateTargets();
-            });
-            uid.value = '';
-            if (dur) dur.value = '';
-        }
-
-        let currentEditUid = null;
-
-        function openEditModal(uid, currentMinutes) {
-            currentEditUid = uid;
-            document.getElementById('modalTargetUid').textContent = uid;
-
-            const valInput = document.getElementById('modalDurationVal');
-            const unitSelect = document.getElementById('modalDurationUnit');
-
-            if (currentMinutes === null || currentMinutes === 0) {
-                valInput.value = '';
-                unitSelect.value = '1';
-            } else if (currentMinutes % 1440 === 0) {
-                valInput.value = currentMinutes / 1440;
-                unitSelect.value = '1440';
-            } else if (currentMinutes % 60 === 0) {
-                valInput.value = currentMinutes / 60;
-                unitSelect.value = '60';
-            } else {
-                valInput.value = currentMinutes;
-                unitSelect.value = '1';
+                });
             }
 
-            document.getElementById('editModal').style.display = 'flex';
-        }
+            // Close modal on click outside
+            window.onclick = function (event) {
+                const modal = document.getElementById('editModal');
+                if (event.target == modal) closeEditModal();
+            }
 
-        function closeEditModal() {
-            document.getElementById('editModal').style.display = 'none';
-            currentEditUid = null;
-        }
+            const uidInput = document.getElementById('newTargetId');
+            if (uidInput) uidInput.addEventListener('keypress', e => { if (e.key === 'Enter') addTarget(); });
 
-        function confirmEdit() {
-            if (!currentEditUid) return;
-            const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
-            const unit = parseInt(document.getElementById('modalDurationUnit').value);
-            const totalMins = Math.floor(val * unit);
+            function stopAll() {
+                fetch('/api/targets')
+                    .then(r => r.json())
+                    .then(d => {
+                        if (d.targets) {
+                            const active = d.targets.filter(t => t.status === 'active');
+                            Promise.all(active.map(t => fetch('/stop?user_id=' + t.uid))).then(updateTargets);
+                        }
+                    });
+            }
 
-            fetch('/api/edit_duration', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
-            }).then(r => r.json()).then(d => {
-                if (d.status === 'success') {
-                    updateTargets();
-                    closeEditModal();
-                } else {
-                    alert(d.message);
-                }
-            });
-        }
+            const isBannedView = {{ 'true' if banned else 'false' }};
 
-        // Close modal on click outside
-        window.onclick = function (event) {
-            const modal = document.getElementById('editModal');
-            if (event.target == modal) closeEditModal();
-        }
+            function updateMetrics() {
+                if (isBannedView) return;
+                fetch('/api/metrics')
+                    .then(r => r.json())
+                    .then(d => {
+                        // Check for BANNED status
+                        if (d.user_status === 'BANNED' && !isBannedView) {
+                            location.reload();
+                            return;
+                        }
 
-        const uidInput = document.getElementById('newTargetId');
-        if (uidInput) uidInput.addEventListener('keypress', e => { if (e.key === 'Enter') addTarget(); });
+                        // Check for ROLE change (e.g. USER to PREMIUM)
+                        const currentRole = '{{ role }}'.trim().toUpperCase();
+                        if (d.user_role && d.user_role.trim().toUpperCase() !== currentRole) {
+                            location.reload();
+                            return;
+                        }
 
-        function stopAll() {
-            fetch('/api/targets')
-                .then(r => r.json())
-                .then(d => {
-                    if (d.targets) {
-                        const active = d.targets.filter(t => t.status === 'active');
-                        Promise.all(active.map(t => fetch('/stop?user_id=' + t.uid))).then(updateTargets);
+                        const m = d.metrics;
+                        document.getElementById('memoryUsage').textContent = m.memory_usage + '%';
+                        document.getElementById('cpuUsage').textContent = m.cpu_usage + '%';
+                        document.getElementById('connectionsCount').textContent = m.active_connections;
+                    }).catch(console.error);
+            }
+
+            function animateValue(obj, start, end, duration) {
+                let startTimestamp = null;
+                const step = ts => {
+                    if (!startTimestamp) startTimestamp = ts;
+                    const progress = Math.min((ts - startTimestamp) / duration, 1);
+                    obj.textContent = Math.floor(progress * (end - start) + start).toLocaleString();
+                    if (progress < 1) window.requestAnimationFrame(step);
+                };
+                window.requestAnimationFrame(step);
+            }
+
+            document.addEventListener('DOMContentLoaded', () => {
+                updateTargets();
+                updateMetrics();
+                setInterval(() => {
+                    if (!isBannedView) {
+                        updateTargets();
+                        updateMetrics();
                     }
-                });
-        }
-
-        function updateMetrics() {
-            fetch('/api/metrics')
-                .then(r => r.json())
-                .then(d => {
-                    const m = d.metrics;
-                    document.getElementById('memoryUsage').textContent = m.memory_usage + '%';
-                    document.getElementById('cpuUsage').textContent = m.cpu_usage + '%';
-                    document.getElementById('connectionsCount').textContent = m.active_connections;
-                }).catch(console.error);
-        }
-
-        function animateValue(obj, start, end, duration) {
-            let startTimestamp = null;
-            const step = ts => {
-                if (!startTimestamp) startTimestamp = ts;
-                const progress = Math.min((ts - startTimestamp) / duration, 1);
-                obj.textContent = Math.floor(progress * (end - start) + start).toLocaleString();
-                if (progress < 1) window.requestAnimationFrame(step);
-            };
-            window.requestAnimationFrame(step);
-        }
-
-        document.addEventListener('DOMContentLoaded', () => {
-            updateTargets();
-            updateMetrics();
-            setInterval(() => { updateTargets(); updateMetrics(); }, 3000);
-        });
-    </script>
+                }, 2000);
+            });
+        </script>
 </body>
 
 </html>

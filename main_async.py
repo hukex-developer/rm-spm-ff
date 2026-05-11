@@ -47,6 +47,387 @@ auto_spam_lock = asyncio.Lock()
 # Spam rotation lock
 spam_rotation_lock = asyncio.Lock()
 
+# ==================== ADVANCED TARGET MANAGER ====================
+
+class TargetManager:
+    """Progressive account rotation dispatch manager for multi-target system"""
+    
+    def __init__(self):
+        self.targets = {}  # target_id -> TargetWorker
+        self.target_lock = asyncio.Lock()
+        self.account_rotation_tracker = {}  # account_id -> last_used_timestamp
+        self.rotation_lock = asyncio.Lock()
+        self.recently_used_accounts = []  # List of recently used account IDs (circular buffer)
+        self.max_recent_accounts = 5  # How many accounts to skip in rotation
+        self.recent_lock = asyncio.Lock()
+        
+    async def add_target(self, target_id: str, duration_minutes: int = None, 
+                         added_by: str = 'system', client_limits: dict = None) -> dict:
+        """Add a new target and start dispatching instantly with progressive rotation"""
+        async with self.target_lock:
+            if target_id in self.targets:
+                return {"status": "error", "message": f"Target {target_id} already active"}
+            
+            # Create target worker with rotation settings
+            worker = TargetWorker(target_id, duration_minutes, added_by, client_limits)
+            self.targets[target_id] = worker
+            
+            # Start independent rotation worker loop
+            asyncio.create_task(worker.run_rotation(self))
+            
+            log(f"🎯 TARGET ADDED: {target_id} (by {added_by})")
+            log(f"📊 Active targets: {len(self.targets)}")
+            
+            return {
+                "status": "success", 
+                "message": f"Target {target_id} added with progressive rotation",
+                "target_id": target_id,
+                "duration": duration_minutes
+            }
+    
+    async def remove_target(self, target_id: str, removed_by: str = 'system') -> dict:
+        """Remove a target and stop its worker"""
+        async with self.target_lock:
+            if target_id not in self.targets:
+                return {"status": "error", "message": f"Target {target_id} not found"}
+            
+            worker = self.targets[target_id]
+            await worker.stop()
+            del self.targets[target_id]
+            
+            log(f"🛑 TARGET REMOVED: {target_id} (by {removed_by})")
+            log(f"📊 Active targets: {len(self.targets)}")
+            
+            return {"status": "success", "message": f"Target {target_id} removed"}
+    
+    async def get_active_targets(self) -> list:
+        """Get list of active target IDs"""
+        async with self.target_lock:
+            return list(self.targets.keys())
+    
+    async def get_target_info(self, target_id: str) -> dict:
+        """Get detailed info about a target"""
+        async with self.target_lock:
+            if target_id not in self.targets:
+                return None
+            return await self.targets[target_id].get_stats()
+    
+    async def update_account_rotation(self, account_id: str):
+        """Update last used timestamp and add to recently used list"""
+        async with self.rotation_lock:
+            self.account_rotation_tracker[account_id] = asyncio.get_event_loop().time()
+        
+        async with self.recent_lock:
+            # Add to recently used (circular buffer behavior)
+            if account_id in self.recently_used_accounts:
+                self.recently_used_accounts.remove(account_id)
+            self.recently_used_accounts.append(account_id)
+            # Keep only last N accounts
+            if len(self.recently_used_accounts) > self.max_recent_accounts:
+                self.recently_used_accounts.pop(0)
+    
+    async def get_next_available_account(self, healthy_accounts: list, exclude_recent: bool = True) -> tuple:
+        """Get next available account with rotation logic - avoiding recently used"""
+        async with self.recent_lock:
+            recent_list = list(self.recently_used_accounts)
+        
+        async with self.rotation_lock:
+            # Filter out recently used accounts if there are enough alternatives
+            available = []
+            for account_id, client in healthy_accounts:
+                if exclude_recent and account_id in recent_list:
+                    continue
+                available.append((account_id, client))
+            
+            # If no non-recent accounts available, reset and use all
+            if not available and healthy_accounts:
+                log(f"🔄 All accounts recently used - resetting rotation")
+                available = healthy_accounts
+                async with self.recent_lock:
+                    self.recently_used_accounts.clear()
+            
+            if not available:
+                return None
+            
+            # Sort by last used timestamp (oldest first)
+            sorted_accounts = sorted(
+                available,
+                key=lambda acc: self.account_rotation_tracker.get(acc[0], 0)
+            )
+            
+            return sorted_accounts[0] if sorted_accounts else None
+    
+    async def _get_healthy_accounts(self) -> list:
+        """Get list of healthy connected accounts"""
+        healthy = []
+        skipped = []
+        
+        async with connected_clients_lock:
+            for account_id, client in connected_clients.items():
+                # Check connection health
+                async with connection_health_lock:
+                    health = connection_health.get(account_id, {})
+                    error_count = health.get('errors', 0)
+                    last_check = health.get('last_check', 0)
+                    
+                # Skip if too many errors
+                if error_count > 10:
+                    skipped.append((account_id, "too many errors"))
+                    continue
+                
+                # Skip if stale connection
+                if asyncio.get_event_loop().time() - last_check > 120:
+                    skipped.append((account_id, "stale connection"))
+                    continue
+                    
+                # Check writer availability
+                if not (hasattr(client, 'CliEnts2_writer') and client.CliEnts2_writer):
+                    skipped.append((account_id, "no writer"))
+                    continue
+                if not (hasattr(client, 'key') and client.key):
+                    skipped.append((account_id, "no key"))
+                    continue
+                    
+                healthy.append((account_id, client))
+        
+        return healthy, skipped
+    
+    async def send_batch_from_account(self, account_id: str, client, target_id: str, 
+                                       batch_size: int = 10, interval: float = 0.2) -> dict:
+        """Send a batch of requests from a single account with interval between each"""
+        sent = 0
+        failed_reason = None
+        
+        try:
+            # Open room first
+            try:
+                client.CliEnts2_writer.write(openroom(client.key, client.iv))
+                await client.CliEnts2_writer.drain()
+                await asyncio.sleep(0.1)  # Small delay after openroom
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError) as e:
+                return {"success": False, "sent": 0, "reason": f"openroom failed: {type(e).__name__}"}
+            
+            # Send batch with interval
+            for i in range(batch_size):
+                try:
+                    client.CliEnts2_writer.write(spmroom(client.key, client.iv, target_id))
+                    await client.CliEnts2_writer.drain()
+                    sent += 1
+                    
+                    # Interval between sends (except after last one)
+                    if i < batch_size - 1:
+                        await asyncio.sleep(interval)
+                        
+                except (BrokenPipeError, ConnectionResetError, OSError) as e:
+                    failed_reason = f"connection error on send {i+1}: {type(e).__name__}"
+                    break
+                except Exception as e:
+                    failed_reason = f"error on send {i+1}: {str(e)[:50]}"
+                    break
+            
+            # Update metrics
+            if sent > 0:
+                async with metrics_lock:
+                    performance_metrics['total_spam_sent'] += sent
+                    
+            return {
+                "success": sent > 0,
+                "sent": sent,
+                "reason": failed_reason if sent == 0 else None
+            }
+            
+        except Exception as e:
+            return {"success": False, "sent": 0, "reason": f"batch error: {str(e)[:50]}"}
+    
+    async def get_system_stats(self) -> dict:
+        """Get comprehensive system statistics"""
+        async with self.target_lock:
+            target_stats = []
+            total_dispatches = 0
+            
+            for target_id, worker in self.targets.items():
+                stats = await worker.get_stats()
+                target_stats.append(stats)
+                total_dispatches += stats.get('total_dispatches', 0)
+            
+            healthy_accounts, skipped_accounts = await self._get_healthy_accounts()
+            
+            async with self.recent_lock:
+                recent_count = len(self.recently_used_accounts)
+            
+            return {
+                "active_targets": len(self.targets),
+                "target_details": target_stats,
+                "healthy_accounts": len(healthy_accounts),
+                "skipped_accounts": len(skipped_accounts),
+                "recently_used": recent_count,
+                "total_dispatches": total_dispatches,
+                "account_rotation_tracker": len(self.account_rotation_tracker)
+            }
+
+
+class TargetWorker:
+    """Independent rotation worker for a single target - progressive account rotation"""
+    
+    BATCH_SIZE = 10  # Requests per account batch
+    BATCH_INTERVAL = 0.2  # Seconds between each request in batch
+    ROTATION_DELAY = 1.0  # Seconds after completing a batch before rotating
+    CHECK_DURATION_INTERVAL = 10  # Check duration every N batches
+    
+    def __init__(self, target_id: str, duration_minutes: int = None, 
+                 added_by: str = 'system', client_limits: dict = None):
+        self.target_id = target_id
+        self.duration_minutes = duration_minutes
+        self.added_by = added_by
+        self.client_limits = client_limits or {}
+        self.start_time = datetime.now()
+        self.active = True
+        self.total_batches = 0
+        self.successful_batches = 0
+        self.failed_batches = 0
+        self.total_packets = 0
+        self.current_account = None
+        self.accounts_used_in_rotation = []  # Track all accounts used
+        self.last_batch_time = None
+        self.skipped_accounts = []  # Track skipped/disconnected accounts
+        self.lock = asyncio.Lock()
+        self._stop_event = asyncio.Event()
+        
+    async def run_rotation(self, manager: TargetManager):
+        """Progressive rotation worker - one account at a time with batch sending"""
+        log(f"▶️ ROTATION WORKER STARTED for target: {self.target_id}")
+        log(f"📋 Config: batch_size={self.BATCH_SIZE}, interval={self.BATCH_INTERVAL}s, rotation_delay={self.ROTATION_DELAY}s")
+        
+        batch_counter = 0
+        
+        while not self._stop_event.is_set():
+            try:
+                # Check duration periodically
+                batch_counter += 1
+                if self.duration_minutes and batch_counter % self.CHECK_DURATION_INTERVAL == 0:
+                    elapsed = (datetime.now() - self.start_time).total_seconds()
+                    if elapsed >= self.duration_minutes * 60:
+                        log(f"⏰ Target {self.target_id} duration expired ({self.duration_minutes} min)")
+                        break
+                
+                # Get healthy accounts
+                healthy_accounts, skipped = await manager._get_healthy_accounts()
+                
+                if skipped:
+                    async with self.lock:
+                        for acc_id, reason in skipped:
+                            if acc_id not in [s[0] for s in self.skipped_accounts]:
+                                self.skipped_accounts.append((acc_id, reason))
+                                log(f"⚠️ Target {self.target_id}: Skipped account {acc_id} ({reason})")
+                
+                if not healthy_accounts:
+                    log(f"❌ Target {self.target_id}: No healthy accounts available, waiting...")
+                    await asyncio.sleep(2.0)
+                    continue
+                
+                # Select next account with rotation (avoid recently used)
+                account = await manager.get_next_available_account(healthy_accounts, exclude_recent=True)
+                
+                if not account:
+                    # If no non-recent accounts, use any available
+                    account = random.choice(healthy_accounts)
+                    log(f"🔄 Target {self.target_id}: All accounts recently used, selecting randomly")
+                
+                account_id, client = account
+                
+                async with self.lock:
+                    self.current_account = account_id
+                    if account_id not in self.accounts_used_in_rotation:
+                        self.accounts_used_in_rotation.append(account_id)
+                
+                log(f"🎯 Target {self.target_id}: Selected account {account_id} "
+                    f"(rotation #{len(self.accounts_used_in_rotation)})")
+                
+                # Send batch from this account
+                result = await manager.send_batch_from_account(
+                    account_id, client, self.target_id, 
+                    batch_size=self.BATCH_SIZE, 
+                    interval=self.BATCH_INTERVAL
+                )
+                
+                # Update stats
+                async with self.lock:
+                    self.total_batches += 1
+                    self.last_batch_time = datetime.now()
+                    
+                    if result.get('success'):
+                        self.successful_batches += 1
+                        self.total_packets += result.get('sent', 0)
+                        # Update rotation tracker on success
+                        await manager.update_account_rotation(account_id)
+                    else:
+                        self.failed_batches += 1
+                        fail_reason = result.get('reason', 'unknown')
+                        log(f"❌ Target {self.target_id}: Account {account_id} batch failed - {fail_reason}")
+                
+                # Log batch completion
+                sent_count = result.get('sent', 0)
+                status_icon = "✅" if result.get('success') else "❌"
+                log(f"{status_icon} Target {self.target_id}: Account {account_id} completed batch "
+                    f"({sent_count}/{self.BATCH_SIZE} packets)")
+                
+                # Periodic stats log
+                if self.total_batches % 5 == 0:
+                    healthy_count = len(healthy_accounts)
+                    skipped_count = len(self.skipped_accounts)
+                    log(f"📊 Target {self.target_id}: {self.total_packets} total packets sent, "
+                        f"{self.successful_batches}/{self.total_batches} successful batches, "
+                        f"{healthy_count} healthy accounts, {skipped_count} skipped")
+                
+                # Rotation delay - wait before switching to next account
+                if not self._stop_event.is_set():
+                    await asyncio.sleep(self.ROTATION_DELAY)
+                    
+            except asyncio.CancelledError:
+                log(f"🛑 Target {self.target_id}: Worker cancelled")
+                break
+            except Exception as e:
+                log(f"⚠️ Target {self.target_id}: Rotation error - {e}")
+                await asyncio.sleep(1.0)
+        
+        # Final stats
+        async with self.lock:
+            log(f"⏹️ ROTATION WORKER STOPPED for target: {self.target_id} | "
+                f"Total: {self.total_packets} packets, {self.successful_batches} successful batches, "
+                f"{len(self.accounts_used_in_rotation)} unique accounts used")
+        
+        self.active = False
+    
+    async def stop(self):
+        """Stop this worker gracefully"""
+        log(f"🛑 Stopping rotation worker for target: {self.target_id}")
+        self.active = False
+        self._stop_event.set()
+    
+    async def get_stats(self) -> dict:
+        """Get worker statistics"""
+        async with self.lock:
+            return {
+                "target_id": self.target_id,
+                "active": self.active,
+                "added_by": self.added_by,
+                "start_time": self.start_time.isoformat(),
+                "duration_minutes": self.duration_minutes,
+                "total_batches": self.total_batches,
+                "successful_batches": self.successful_batches,
+                "failed_batches": self.failed_batches,
+                "total_packets": self.total_packets,
+                "current_account": self.current_account,
+                "unique_accounts_used": len(self.accounts_used_in_rotation),
+                "accounts_used_list": self.accounts_used_in_rotation[-10:],  # Last 10
+                "skipped_accounts": len(self.skipped_accounts),
+                "last_batch": self.last_batch_time.isoformat() if self.last_batch_time else None
+            }
+
+
+# Global target manager instance
+target_manager = TargetManager()
+
 # ==================== USER MANAGEMENT ====================
 banned_users = set()        # set of banned Google email addresses
 approved_users = set()      # set of approved Google email addresses
@@ -102,8 +483,8 @@ app.secret_key = os.environ.get('SECRET_KEY', 'hukex_secure_static_key_9918237')
 
 # ==================== AUTO SPAM CHECKER (UID STATUS MONITOR) ====================
 
-_ID = '4279773298'
-_PW = '58415F4F483494F1604FAA7E73FFEB1A3E364E864347B0336610E5EA3F06B0D9'
+_ID = '4796776671'
+_PW = 'HUKEX_BIGBULLCHEATS_Re9j4sAL'
 _TTL = 6 * 60 * 60
 _cx = {}
 
@@ -469,14 +850,20 @@ class SimpleAPI:
         self.running = True
         
     async def process_spam_command(self, target_id, duration_minutes=None, client_id='unknown'):
+        """Process spam command using the new TargetManager"""
         try:
             if not ChEck_Commande(target_id):
                 return {"status": "error", "message": "user_id Invalid"}
-                
+            
+            # Use the new target manager for instant dispatch
+            result = await target_manager.add_target(
+                target_id=target_id,
+                duration_minutes=duration_minutes,
+                added_by=client_id
+            )
+            
+            # Also add to legacy system for backward compatibility
             async with active_spam_lock:
-                if target_id in active_spam_targets:
-                    return {"status": "error", "message": f"Target {target_id} already active"}
-                
                 active_spam_targets[target_id] = {
                     'active': True,
                     'start_time': datetime.now(),
@@ -485,38 +872,71 @@ class SimpleAPI:
                     'added_by': client_id
                 }
             
-            asyncio.create_task(spam_worker(target_id, duration_minutes))
-            
-            duration_msg = f" for {duration_minutes} minutes" if duration_minutes else " indefinitely"
-            log(f"🚀 Spam started on target: {target_id}{duration_msg}")
-            return {"status": "success", "message": f"Spam started on {target_id}{duration_msg}"}
+            return result
             
         except Exception as e:
-            return {"status": "error", "message": f"Error in handling the matter: {str(e)}"}
+            log(f"❌ Error in process_spam_command: {e}")
+            return {"status": "error", "message": f"Error: {str(e)}"}
+    
+    async def process_spam_command_multi(self, target_ids: list, duration_minutes=None, client_id='unknown'):
+        """Process multiple targets concurrently"""
+        results = []
+        tasks = []
+        
+        for target_id in target_ids:
+            if ChEck_Commande(target_id):
+                task = asyncio.create_task(
+                    self.process_spam_command(target_id, duration_minutes, client_id)
+                )
+                tasks.append((target_id, task))
+        
+        # Wait for all targets to be added
+        for target_id, task in tasks:
+            try:
+                result = await task
+                results.append({"target_id": target_id, "result": result})
+            except Exception as e:
+                results.append({"target_id": target_id, "error": str(e)})
+        
+        successful = sum(1 for r in results if r.get('result', {}).get('status') == 'success')
+        log(f"🚀 Multi-target spam started: {successful}/{len(target_ids)} successful")
+        
+        return {
+            "status": "success",
+            "message": f"Started {successful} of {len(target_ids)} targets",
+            "details": results
+        }
             
     async def process_stop_command(self, target_id, client_id='unknown', is_admin=False):
+        """Process stop command using the new TargetManager"""
         try:
             # First stop auto watcher if exists
             async with auto_spam_lock:
                 if target_id in auto_spam_watchers:
                     await auto_spam_watchers[target_id].stop()
                     del auto_spam_watchers[target_id]
-                    
+            
+            # Check ownership before stopping
             async with active_spam_lock:
                 if target_id in active_spam_targets:
                     target_info = active_spam_targets[target_id]
                     owner = target_info.get('added_by', 'unknown')
                     if not is_admin and owner != client_id and owner != 'unknown':
                         return {"status": "error", "message": "Permission denied: Target belongs to another user"}
-                        
+            
+            # Use the new target manager to stop
+            result = await target_manager.remove_target(target_id, removed_by=client_id)
+            
+            # Also remove from legacy system
+            async with active_spam_lock:
+                if target_id in active_spam_targets:
                     del active_spam_targets[target_id]
-                    log(f"🛑 Spam stopped on target: {target_id} by {client_id}")
-                    return {"status": "success", "message": f"Spam stopped on {target_id}"}
-                else:
-                    return {"status": "error", "message": f"Target {target_id} not found"}
+            
+            return result
                     
         except Exception as e:
-            return {"status": "error", "message": f"Error in handling the matter: {str(e)}"}
+            log(f"❌ Error in process_stop_command: {e}")
+            return {"status": "error", "message": f"Error: {str(e)}"}
     
     async def process_auto_spam_command(self, target_id, check_interval=5):
         """Start auto spam mode - automatically checks status and spams when target is available"""
@@ -561,40 +981,38 @@ class SimpleAPI:
             return {"status": "error", "message": str(e)}
             
     async def get_system_status(self):
+        """Get comprehensive system status including new target manager stats"""
         try:
+            # Legacy system data
             async with active_spam_lock:
-                active_targets = list(active_spam_targets.keys())
-                active_targets_info = []
-                for target_id in active_targets:
-                    info = active_spam_targets[target_id]
-                    auto_mode = "🔁 AUTO" if info.get('auto_mode', False) else "🎮 MANUAL"
-                    duration_info = ""
-                    if info.get('duration'):
-                        elapsed = datetime.now() - info['start_time']
-                        remaining = info['duration'] * 60 - elapsed.total_seconds()
-                        if remaining > 0:
-                            duration_info = f" ({int(remaining/60)} min left)"
-                    active_targets_info.append(f"{target_id}{duration_info} [{auto_mode}]")
-                    
+                legacy_targets = list(active_spam_targets.keys())
+                
             async with auto_spam_lock:
                 auto_targets = list(auto_spam_watchers.keys())
                 
             async with connected_clients_lock:
                 accounts_count = len(connected_clients)
                 accounts_list = list(connected_clients.keys())
-                
+            
+            # New target manager stats
+            tm_stats = await target_manager.get_system_stats()
+            
             status_data = {
-                "active_spam_count": len(active_targets),
-                "active_spam_targets": active_targets_info,
+                "active_spam_count": tm_stats.get('active_targets', 0),
+                "legacy_spam_count": len(legacy_targets),
                 "auto_spam_count": len(auto_targets),
                 "auto_spam_targets": auto_targets,
                 "connected_accounts_count": accounts_count,
-                "connected_accounts": accounts_list
+                "healthy_accounts": tm_stats.get('healthy_accounts', 0),
+                "connected_accounts": accounts_list,
+                "total_dispatches": tm_stats.get('total_dispatches', 0),
+                "target_details": tm_stats.get('target_details', [])
             }
             
             return {"status": "success", "data": status_data}
             
         except Exception as e:
+            log(f"❌ Error in get_system_status: {e}")
             return {"status": "error", "message": f"Error: {str(e)}"}
 
 # ==================== SPAM WORKERS ====================
@@ -798,17 +1216,51 @@ async def start_spam():
     if not target_id:
         return jsonify({"status": "error", "message": "Please enter user_id"})
         
-    # Apply Limits Enforcement
-    if not is_admin:
-        limits = approved_users.get(client_id, {})
+    # Check for Ban Status
+    if client_id.lower() in banned_users:
+        return jsonify({"status": "error", "message": "block: Your terminal access has been BANNED by administrator."})
+    
+    # Check for Approval (if not admin)
+    if not is_admin and client_id not in approved_users:
+        return jsonify({"status": "error", "message": "block: Access Pending. Please wait for administrator approval."})
         
+    # Apply Limits Enforcement
+    limits = approved_users.get(client_id, {})
+    user_role = limits.get('role', 'USER')
+    
+    if not is_admin and user_role != 'PREMIUM':
+        # Apply FREE user hard limits
+        if user_role == 'USER' or not user_role:
+            log(f"🛡️ Applying FREE limits for USER: {client_id}")
+            # Daily target count limit (50)
+            today = datetime.now().strftime('%Y-%m-%d')
+            usage = limits.get('daily_usage', {'date': '', 'count': 0})
+            if usage.get('date') != today:
+                usage = {'date': today, 'count': 0}
+            
+            if usage.get('count', 0) >= 50:
+                return jsonify({"status": "error", "message": "block: Your daily Free limit (50 adds/day) has been reached. Please upgrade to PREMIUM for unlimited access."})
+            
+            # Concurrent targets limit (3)
+            user_active_count = 0
+            async with active_spam_lock:
+                for tid, tinfo in active_spam_targets.items():
+                    if tinfo.get('added_by') == client_id and tinfo.get('active'):
+                        user_active_count += 1
+            
+            if user_active_count >= 3:
+                return jsonify({"status": "error", "message": "block: Your concurrent limit (3 targets) is active. Please wait for a target to finish or upgrade to PREMIUM."})
+            
+            # Duration limit (1 min)
+            if not duration or duration > 1:
+                duration = 1
+                log(f"🛡️ Forced duration 1 min for FREE user: {client_id}")
+
+        # Individual custom limits (if set and more restrictive)
         mx_dur = limits.get('max_duration_per_target')
-        if mx_dur is not None:
-            if not duration:
-                return jsonify({"status": "error", "message": f"Duration block: You MUST specify a duration. Limit: {mx_dur}min"})
-            if duration > mx_dur:
-                return jsonify({"status": "error", "message": f"Duration block: Your max allowed time is {mx_dur} minutes."})
-                
+        if mx_dur is not None and (not duration or duration > mx_dur):
+            duration = mx_dur
+            
         mx_conc = limits.get('max_concurrent_targets')
         if mx_conc is not None:
             active_count = sum(1 for t in active_spam_targets.values() if t.get('added_by') == client_id)
@@ -823,20 +1275,46 @@ async def start_spam():
                 daily_usg = {'date': today_str, 'count': 0}
             if daily_usg['count'] >= mx_daily:
                 return jsonify({"status": "error", "message": f"Quota block: Daily limit of {mx_daily} targets reached."})
-                
-            daily_usg['count'] += 1
-            limits['daily_usage'] = daily_usg
-            approved_users[client_id] = limits
-            save_user_data()
+    
+    # Update daily usage count for all non-admins if they successfully add a target
+    if not is_admin:
+        limits = approved_users.get(client_id, {})
+        daily_usg = limits.get('daily_usage', {'date': '', 'count': 0})
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        if daily_usg['date'] != today_str:
+            daily_usg = {'date': today_str, 'count': 0}
+        daily_usg['count'] += 1
+        limits['daily_usage'] = daily_usg
+        approved_users[client_id] = limits
+        save_user_data()
     
     target_ids = [uid.strip() for uid in target_id.split(',') if uid.strip()]
-    first_uid = target_ids[0] if target_ids else None
     
-    if first_uid:
-        result = await api.process_spam_command(first_uid, duration, client_id)
-        return jsonify({"status": "success", "result": result})
-    else:
+    if not target_ids:
         return jsonify({"status": "error", "message": "Please enter user_id"})
+    
+    # Single target - use simple flow
+    if len(target_ids) == 1:
+        result = await api.process_spam_command(target_ids[0], duration, client_id)
+        return jsonify({"status": "success", "result": result})
+    
+    # Multiple targets - use concurrent multi-target flow
+    log(f"🚀 Starting multi-target spam for {len(target_ids)} targets")
+    
+    # Check limits for multi-target
+    if not is_admin and len(target_ids) > 1:
+        limits = approved_users.get(client_id, {})
+        mx_conc = limits.get('max_concurrent_targets')
+        if mx_conc is not None:
+            current_active = sum(1 for t in active_spam_targets.values() if t.get('added_by') == client_id)
+            if current_active + len(target_ids) > mx_conc:
+                return jsonify({
+                    "status": "error", 
+                    "message": f"Concurrency block: Would exceed {mx_conc} max concurrent targets"
+                })
+    
+    result = await api.process_spam_command_multi(target_ids, duration, client_id)
+    return jsonify({"status": "success", "result": result})
 
 from quart import render_template
 
@@ -855,13 +1333,15 @@ async def home():
         # Fetch limits and access_expiry for current user to pass to template
         limits = approved_users.get(email, {})
         access_expiry = limits.get('access_expiry')
+        role = limits.get('role', 'USER')
+        if is_admin: role = 'ADMIN'
         
         if not is_admin and email not in approved_users:
             return redirect('/waiting')
             
         return await render_template('index.html', user=user, is_admin=is_admin,
+            role=role, limits=limits, 
             google_client_id=GOOGLE_CLIENT_ID, banned=False, 
-            pending=(email not in approved_users and not is_admin),
             access_expiry=access_expiry)
             
     return await render_template('index.html', user=user, is_admin=is_admin,
@@ -932,12 +1412,16 @@ async def waiting_room():
             .panel.rejected .msg-box { border-left-color: var(--danger); }
         </style>
         <script>
-            // Auto reload check
+            // Smart auto-check for status change
             setInterval(() => {
-                fetch('/api/status').then(r => r.json()).then(d => {
-                    location.reload();
-                });
-            }, 10000);
+                fetch('/api/metrics')
+                    .then(r => r.json())
+                    .then(d => {
+                        if (d.user_status === 'APPROVED' || d.user_status === 'ADMIN') {
+                            location.href = '/'; 
+                        }
+                    }).catch(() => {});
+            }, 5000); // Check every 5 seconds
         </script>
     </head>
     <body>
@@ -1118,9 +1602,35 @@ async def get_targets():
     is_admin = (client_id.lower() == ADMIN_EMAIL)
     
     try:
+        # Get targets from new target manager (more detailed)
+        targets_data = []
+        tm_targets = await target_manager.get_active_targets()
+        
+        for target_id in tm_targets:
+            # Get detailed stats from target manager
+            stats = await target_manager.get_target_info(target_id)
+            if stats:
+                owner = stats.get('added_by', 'unknown')
+                if is_admin or owner == client_id:
+                    targets_data.append({
+                        'uid': target_id,
+                        'status': 'active' if stats.get('active') else 'stopped',
+                        'start_time': stats.get('start_time'),
+                        'added_by': owner if is_admin else None,
+                        'duration': stats.get('duration_minutes'),
+                        'total_dispatches': stats.get('total_dispatches', 0),
+                        'successful_dispatches': stats.get('successful_dispatches', 0),
+                        'total_packets': stats.get('total_packets', 0),
+                        'last_dispatch': stats.get('last_dispatch')
+                    })
+        
+        # Also include legacy targets for backward compatibility
         async with active_spam_lock:
-            targets_data = []
             for target_id, target_info in active_spam_targets.items():
+                # Skip if already in targets_data
+                if any(t['uid'] == target_id for t in targets_data):
+                    continue
+                    
                 owner = target_info.get('added_by', 'unknown')
                 if is_admin or owner == client_id:
                     remaining = None
@@ -1134,12 +1644,22 @@ async def get_targets():
                         'start_time': target_info['start_time'].isoformat() if 'start_time' in target_info else None,
                         'added_by': owner if is_admin else None,
                         'duration': dur,
-                        'remaining_seconds': remaining
+                        'remaining_seconds': remaining,
+                        'total_dispatches': 0,
+                        'total_packets': 0
                     })
         
-        return jsonify({"status": "success", "targets": targets_data})
+        healthy_accounts, _ = await target_manager._get_healthy_accounts()
+        
+        return jsonify({
+            "status": "success", 
+            "targets": targets_data,
+            "count": len(targets_data),
+            "healthy_accounts": len(healthy_accounts)
+        })
         
     except Exception as e:
+        log(f"❌ Error in get_targets: {e}")
         return jsonify({"status": "error", "message": f"Error: {str(e)}"})
 
 @app.route('/api/metrics', methods=['GET'])
@@ -1171,9 +1691,73 @@ async def get_metrics():
             'errors_count': errors
         }
         
-        return jsonify({"status": "success", "metrics": metrics_data})
+        user_email = session.get('user', {}).get('email', '').lower()
+        user_info = approved_users.get(user_email, {})
+        is_admin = (user_email == ADMIN_EMAIL)
+        
+        status = user_info.get('status', 'PENDING')
+        if is_admin: status = 'ADMIN'
+        elif user_info.get('banned'): status = 'BANNED'
+        
+        role = user_info.get('role', 'USER')
+        if is_admin: role = 'ADMIN'
+            
+        return jsonify({
+            'status': 'success',
+            'metrics': metrics_data,
+            'user_status': status,
+            'user_role': role
+        })
         
     except Exception as e:
+        return jsonify({"status": "error", "message": f"Error: {str(e)}"})
+
+@app.route('/api/system', methods=['GET'])
+async def get_system():
+    """Comprehensive system status including target manager stats - ADMIN ONLY"""
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    
+    try:
+        # Get target manager stats
+        tm_stats = await target_manager.get_system_stats()
+        
+        # Get legacy stats
+        async with active_spam_lock:
+            legacy_count = len(active_spam_targets)
+        
+        async with auto_spam_lock:
+            auto_count = len(auto_spam_watchers)
+        
+        async with connected_clients_lock:
+            total_accounts = len(connected_clients)
+            account_list = list(connected_clients.keys())[:10]  # First 10 for brevity
+        
+        system_data = {
+            "target_manager": {
+                "active_targets": tm_stats.get('active_targets', 0),
+                "healthy_accounts": tm_stats.get('healthy_accounts', 0),
+                "total_dispatches": tm_stats.get('total_dispatches', 0),
+                "target_details": tm_stats.get('target_details', [])
+            },
+            "legacy_system": {
+                "active_targets": legacy_count,
+                "auto_targets": auto_count
+            },
+            "accounts": {
+                "total_connected": total_accounts,
+                "sample_accounts": account_list
+            },
+            "performance": {
+                "rotation_tracker_size": tm_stats.get('account_rotation_tracker', 0)
+            }
+        }
+        
+        return jsonify({"status": "success", "system": system_data})
+        
+    except Exception as e:
+        log(f"❌ Error in get_system: {e}")
         return jsonify({"status": "error", "message": f"Error: {str(e)}"})
 
 @app.route('/api/users', methods=['GET'])
@@ -1191,6 +1775,8 @@ async def get_users():
         
         usr_limits = approved_users.get(email, {}) if status == "APPROVED" else {}
         access_expiry = usr_limits.get('access_expiry')
+        role = usr_limits.get('role', 'USER')
+        if status == "ADMIN": role = "ADMIN"
         
         users_list.append({
             'email': email,
@@ -1199,6 +1785,7 @@ async def get_users():
             'last_seen': info.get('last_seen', ''),
             'banned': email in banned_users,
             'status': status,
+            'role': role,
             'access_expiry': access_expiry
         })
     return jsonify({"status": "success", "users": users_list})
@@ -1256,11 +1843,13 @@ async def approve_user():
     data = await request.get_json()
     email = (data or {}).get('email', '').lower()
     msg = (data or {}).get('message', '')
+    role = (data or {}).get('role', 'USER')
     
     if email in pending_approvals:
         info = pending_approvals.pop(email)
         
         limits = {
+            'role': role,
             'access_expiry': data.get('access_expiry'),
             'max_concurrent_targets': data.get('max_concurrent_targets'),
             'max_targets_per_day': data.get('max_targets_per_day'),
@@ -1307,6 +1896,23 @@ async def reject_user():
         log(f"❌ Access request rejected: {email}. Message: {msg}")
         return jsonify({"status": "success"})
     return jsonify({"status": "error", "message": "User not in pending list"})
+
+@app.route('/api/set_role', methods=['POST'])
+async def set_role():
+    user = session.get('user')
+    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+        return jsonify({"status": "error", "message": "Admin only"}), 403
+    data = await request.get_json()
+    target_email = (data or {}).get('email', '').lower()
+    role = (data or {}).get('role', 'USER')
+    
+    if not target_email or target_email not in approved_users:
+        return jsonify({"status": "error", "message": "User not found or not approved"})
+    
+    approved_users[target_email]['role'] = role
+    save_user_data()
+    log(f"🎭 Role updated for {target_email}: {role}")
+    return jsonify({"status": "success", "role": role})
 
 @app.route('/api/update_limits', methods=['POST'])
 async def update_limits():
