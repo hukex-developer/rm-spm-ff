@@ -757,6 +757,52 @@
     </div>
 
     </div>
+
+    <!-- Limit Warning Modal -->
+    <div id="limitWarningModal" class="modal-overlay">
+        <div class="modal-card theme-warn">
+            <div class="modal-title">
+                <span>&#x26A0;</span> ADMINISTRATIVE QUOTA NOTICE
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.8rem; line-height: 1.5; color: #fff;" id="limitReasonText">
+                    You have reached a system-enforced limit.
+                </p>
+                <div class="modal-actions" style="margin-top: 20px;">
+                    <button class="modal-btn cancel"
+                        onclick="document.getElementById('limitWarningModal').style.display='none'">CLOSE</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Edit Duration Modal -->
+    <div id="editModal" class="modal-overlay">
+        <div class="modal-card">
+            <div class="modal-title">
+                <span>&#x23F1;</span> RECONFIGURE TEMPORAL PARAMETERS
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.7rem; color: var(--text-dim); letter-spacing: 1px;">ADJUSTING TARGET: <span
+                        id="modalTargetUid" style="color: var(--primary);">--</span></p>
+                <div class="modal-input-group">
+                    <div id="durationInputsWrapper" style="display: flex; gap: 8px; flex: 1;">
+                        <input type="number" id="modalDurationVal" class="modal-input" placeholder="Value">
+                        <select id="modalDurationUnit" class="modal-select"
+                            onchange="if(this.value==='unlimited') document.getElementById('modalDurationVal').style.display='none'; else document.getElementById('modalDurationVal').style.display='block';">
+                            <option value="1">Min</option>
+                            <option value="60">Hour</option>
+                            <option value="1440">Day</option>
+                            <option value="unlimited">Unlimited</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" onclick="closeEditModal()">CANCEL</button>
+                    <button class="modal-btn" onclick="confirmEdit()">CONFIRM</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- Universal Action Modal (Confirm/Alert) -->
@@ -872,17 +918,19 @@
                     }
                     list.innerHTML = filteredTargets.map(t => {
                         const isActive = t.status === 'active';
+                        const now = Math.floor(Date.now() / 1000);
 
                         let durationStr = '';
-                        if (t.remaining_seconds !== null) {
-                            const rem = t.remaining_seconds;
-                            let remStr = '';
-                            if (rem < 60) remStr = rem + 's';
-                            else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
-                            else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
-                            else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
-
-                            durationStr = `<span style="color:var(--danger); margin-left:15px; font-size:0.7rem;">[⏳ ${remStr} left]</span>`;
+                        if (t.duration === null || t.duration === 0) {
+                            durationStr = `<span style="color:var(--primary); margin-left:15px; font-size:0.7rem;">[&#x267E; Unlimited]</span>`;
+                        } else if (t.remaining_seconds !== undefined && t.remaining_seconds !== null) {
+                            const rs = t.remaining_seconds;
+                            const h = Math.floor(rs / 3600);
+                            const m = Math.floor((rs % 3600) / 60);
+                            const s = rs % 60;
+                            const fmt = h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                            const col = rs < 30 ? 'var(--danger)' : 'var(--warn)';
+                            durationStr = `<span style="color:${col}; margin-left:15px; font-size:0.7rem;">[&#x23F3; ${fmt}${t.paused ? ' ⏸' : ''}]</span>`;
                         }
 
                         return `
@@ -897,15 +945,24 @@
                                     </span>
                                 </div>
                             </div>
-                            <div style="display:flex; gap:10px;">
+                             <div style="display:flex; gap:10px;">
                                 <button class="btn-halt" style="border-color:var(--primary2); color:var(--primary2);"
-                                    onclick="openEditModal('${t.uid}', ${t.duration || 'null'})">
+                                    onclick="openEditModal('${t.uid}', ${t.duration})">
                                     EDIT TIMER
                                 </button>
-                                <button class="btn-halt"
-                                    onclick="fetch('/stop?user_id=${t.uid}').then(fetchAdmin)">
-                                    FORCE HALT
+                                ${isActive && !t.paused ? `<button class="btn-halt" style="border-color:var(--warn); color:var(--warn);"
+                                    onclick="fetch('/pause?user_id=${t.uid}').then(() => { fetchAdmin(); fetchUsers(); })">
+                                    &#x23F8; PAUSE
+                                </button>` : ''}
+                                ${isActive && t.paused ? `<button class="btn-halt" style="border-color:var(--primary); color:var(--primary);"
+                                    onclick="fetch('/resume?user_id=${t.uid}').then(() => { fetchAdmin(); fetchUsers(); })">
+                                    &#x25B6; UNPAUSE
+                                </button>` : ''}
+                                <button class="btn-halt" style="${!isActive ? 'border-color: var(--primary); color: var(--primary);' : ''}"
+                                    onclick="fetch('/${isActive ? 'stop' : 'spam'}?user_id=${t.uid}&duration=${t.duration === null || t.duration === undefined ? 'unlimited' : t.duration}').then(() => { fetchAdmin(); fetchUsers(); })">
+                                    ${isActive ? 'STOP' : 'START'}
                                 </button>
+                                ${!isActive ? `<button class="btn-halt" style="border-color:#ff3c00; color:#ff3c00; margin-left:10px;" onclick="if(confirm('Completely purge target ${t.uid}?')) fetch('/api/delete_target?user_id=${t.uid}').then(() => { fetchAdmin(); fetchUsers(); })">DELETE</button>` : ''}
                             </div>
                         </div>
                     `;
@@ -975,14 +1032,20 @@
                         targetHtml = `<div class="empty-state" style="padding:10px; font-size:0.7rem;">No targets deployed by this user.</div>`;
                     } else {
                         targetHtml = userTargets.map(t => {
+                            const now = Math.floor(Date.now() / 1000);
                             let durationStr = '';
-                            if (t.remaining_seconds !== null) {
-                                const rem = t.remaining_seconds;
+                            if (t.duration === null || t.duration === 0) {
+                                durationStr = `<span style="color:var(--primary); margin-left:15px; font-size:0.7rem;">[♾️ Unlimited]</span>`;
+                            } else if (t.start_timestamp) {
+                                const elapsedMins = (now - t.start_timestamp) / 60;
+                                const remainingMins = Math.max(0, t.duration - elapsedMins);
+
                                 let remStr = '';
-                                if (rem < 60) remStr = rem + 's';
-                                else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
-                                else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
-                                else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+                                if (remainingMins < 1) remStr = Math.floor(remainingMins * 60) + 's';
+                                else if (remainingMins < 60) remStr = Math.floor(remainingMins) + 'm';
+                                else if (remainingMins < 1440) remStr = Math.floor(remainingMins / 60) + 'h ' + Math.floor(remainingMins % 60) + 'm';
+                                else remStr = Math.floor(remainingMins / 1440) + 'd ' + Math.floor((remainingMins % 1440) / 60) + 'h';
+
                                 durationStr = `<span style="color:var(--warn); margin-left:15px; font-size:0.7rem;">[⏳ ${remStr} left]</span>`;
                             }
                             const isActive = t.status === 'active';
@@ -993,8 +1056,9 @@
                                         <strong>UID: ${t.uid}</strong> ${durationStr}
                                     </div>
                                     <div style="display:flex; gap:8px;">
-                                        <button class="btn-sm" style="border:1px solid var(--primary2); color:var(--primary2); cursor:pointer; background:transparent;" onclick="openEditModal('${t.uid}', ${t.duration || 'null'})">EDIT TIMER</button>
-                                        <button class="btn-sm" style="border:1px solid var(--danger); color:var(--danger); cursor:pointer; background:transparent;" onclick="fetch('/stop?user_id=${t.uid}').then(() => { fetchUsers(); fetchAdmin(); })">FORCE HALT</button>
+                                        <button class="btn-sm" style="border:1px solid var(--primary2); color:var(--primary2); cursor:pointer; background:transparent;" onclick="openEditModal('${t.uid}', ${t.duration})">EDIT</button>
+                                        <button class="btn-sm" style="border:1px solid ${isActive ? 'var(--danger)' : 'var(--primary)'}; color:${isActive ? 'var(--danger)' : 'var(--primary)'}; cursor:pointer; background:transparent;" onclick="fetch('/${isActive ? 'stop' : 'spam'}?user_id=${t.uid}&duration=${t.duration === null || t.duration === undefined ? 'unlimited' : t.duration}').then(() => { fetchUsers(); fetchAdmin(); })">${isActive ? 'STOP' : 'START'}</button>
+                                        ${!isActive ? `<button class="btn-sm" style="border:1px solid #ff3c00; color:#ff3c00; cursor:pointer; background:transparent;" onclick="if(confirm('Delete user target ${t.uid}?')) fetch('/api/delete_target?user_id=${t.uid}').then(() => { fetchUsers(); fetchAdmin(); })">DELETE</button>` : ''}
                                     </div>
                                 </div>
                             `;
@@ -1313,6 +1377,10 @@
         let currentEditUid = null;
 
         function openEditModal(uid, currentMinutes) {
+            // Sanitize input: handle various null-ish values
+            if (currentMinutes === 'null' || currentMinutes === undefined || currentMinutes === null) {
+                currentMinutes = null;
+            }
             currentEditUid = uid;
             document.getElementById('modalTargetUid').textContent = uid;
 
@@ -1343,20 +1411,46 @@
 
         function confirmEdit() {
             if (!currentEditUid) return;
-            const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
-            const unit = parseInt(document.getElementById('modalDurationUnit').value);
-            const totalMins = Math.floor(val * unit);
+            const valInput = document.getElementById('modalDurationVal');
+            const unitSelect = document.getElementById('modalDurationUnit');
+            let totalMins = null;
 
+            if (unitSelect.value === 'unlimited') {
+                totalMins = null;
+            } else {
+                const val = parseFloat(valInput.value) || 0;
+                const unit = parseInt(unitSelect.value);
+                totalMins = Math.floor(val * unit);
+
+                if (isNaN(val) || (val === 0 && unitSelect.value !== 'unlimited')) {
+                    showHackerAlert("INVALID INPUT", "Please enter a valid numeric value.", 'theme-danger');
+                    return;
+                }
+
+                // Confirm negative subtraction
+                if (val < 0) {
+                    showConfirm("SUBTRACT TIME?", `Administrative override: Subtract ${Math.abs(totalMins)} minutes from target ${currentEditUid}?`, 'theme-warn', () => {
+                        sendAdminEditRequest(currentEditUid, totalMins);
+                    });
+                    return;
+                }
+            }
+
+            sendAdminEditRequest(currentEditUid, totalMins);
+        }
+
+        function sendAdminEditRequest(uid, totalMins) {
             fetch('/api/edit_duration', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
+                body: JSON.stringify({ uid: uid, duration: totalMins })
             }).then(r => r.json()).then(d => {
                 if (d.status === 'success') {
                     fetchAdmin();
+                    fetchUsers();
                     closeEditModal();
                 } else {
-                    alert(d.message);
+                    showHackerAlert("ERROR", d.message, 'theme-danger');
                 }
             });
         }

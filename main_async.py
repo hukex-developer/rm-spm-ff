@@ -1,6 +1,6 @@
 import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, datetime, re, socket, asyncio, secrets
 from protobuf_decoder.protobuf_decoder import Parser
-from quart import Quart, request, jsonify, render_template_string, redirect, session
+from quart import Quart, request, jsonify, render_template_string, redirect, session, make_response, render_template
 import aiohttp
 import ssl
 from byte import *
@@ -89,6 +89,25 @@ class TargetManager:
                     worker._stop_event.set()
                 
                 log(f"✏️ TARGET UPDATED: {target_id} (by {added_by}): {msg}")
+            
+                # Restart if inactive
+                if not worker.active:
+                    worker.active = True
+                    worker._stop_event.clear()
+                    # Optional: reset statistics or start_time? 
+                    # User likely wants to "Resume" with the remaining time if any.
+                    if worker.duration_minutes and worker.duration_minutes > 0:
+                       # If it was stopped, we might want to refresh start_time to now 
+                       # so duration logic starts from beginning of resume?
+                       # Or keep it? The user said "Resume", so let's keep original progress 
+                       # but maybe just refresh start_time so 'elapsed' is reset?
+                       # Actually, if they resume, they probably want the full duration again or just to continue.
+                       # Let's refresh start_time so the 5 minute duration starts NOW again.
+                       worker.start_time = datetime.now()
+                    
+                    asyncio.create_task(worker.run_rotation(self))
+                    log(f"♻️ TARGET RESTARTED: {target_id}")
+
                 return {
                     "status": "success", 
                     "message": msg,
@@ -103,12 +122,12 @@ class TargetManager:
             # Start independent rotation worker loop
             asyncio.create_task(worker.run_rotation(self))
             
-            log(f"🎯 TARGET ADDED: {target_id} (by {added_by})")
+            log(f"🎯 TARGET ADDED/RESTARTED: {target_id} (by {added_by})")
             log(f"📊 Active targets: {len(self.targets)}")
             
             return {
                 "status": "success", 
-                "message": f"Target {target_id} added with progressive rotation",
+                "message": f"Target {target_id} started with progressive rotation",
                 "target_id": target_id,
                 "duration": duration_minutes
             }
@@ -144,6 +163,38 @@ class TargetManager:
         """Directly update a target's duration (additive if sign exists, otherwise can be additive)"""
         # For simplicity, we'll reuse the add_target logic which is now additive
         return await self.add_target(target_id, minutes)
+
+    async def pause_target(self, target_id: str) -> dict:
+        """Pause a running target without stopping or resetting its timer"""
+        async with self.target_lock:
+            if target_id not in self.targets:
+                return {"status": "error", "message": f"Target {target_id} not found"}
+            worker = self.targets[target_id]
+            if worker.paused:
+                return {"status": "error", "message": f"Target {target_id} is already paused"}
+            worker.paused = True
+            worker.pause_start_time = datetime.now()
+            worker._pause_event.clear()  # block the loop
+            log(f"⏸️ TARGET PAUSED: {target_id}")
+            return {"status": "success", "message": f"Target {target_id} paused"}
+
+    async def resume_target(self, target_id: str) -> dict:
+        """Resume a paused target"""
+        async with self.target_lock:
+            if target_id not in self.targets:
+                return {"status": "error", "message": f"Target {target_id} not found"}
+            worker = self.targets[target_id]
+            if not worker.paused:
+                return {"status": "error", "message": f"Target {target_id} is not paused"}
+            # Accumulate elapsed before resuming
+            if worker.pause_start_time:
+                worker.paused_elapsed += (datetime.now() - worker.pause_start_time).total_seconds()
+            worker.paused = False
+            worker.pause_start_time = None
+            worker.start_time = datetime.now()  # reset so future elapsed calc is from now
+            worker._pause_event.set()  # unblock the loop
+            log(f"▶️ TARGET RESUMED: {target_id}")
+            return {"status": "success", "message": f"Target {target_id} resumed"}
     
     async def update_account_rotation(self, account_id: str):
         """Update last used timestamp and add to recently used list"""
@@ -315,6 +366,9 @@ class TargetWorker:
         self.client_limits = client_limits or {}
         self.start_time = datetime.now()
         self.active = True
+        self.paused = False
+        self.paused_elapsed = 0  # seconds of elapsed time accumulated before pauses
+        self.pause_start_time = None  # when the current pause began
         self.total_batches = 0
         self.successful_batches = 0
         self.failed_batches = 0
@@ -325,6 +379,8 @@ class TargetWorker:
         self.skipped_accounts = []  # Track skipped/disconnected accounts
         self.lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
+        self._pause_event = asyncio.Event()  # Set = running, Clear = paused
+        self._pause_event.set()  # start unpaused
         
     async def run_rotation(self, manager: TargetManager):
         """Progressive rotation worker - one account at a time with batch sending"""
@@ -334,12 +390,17 @@ class TargetWorker:
         batch_counter = 0
         
         while not self._stop_event.is_set():
+            # If paused, wait until unpaused
+            if not self._pause_event.is_set():
+                await asyncio.sleep(0.5)
+                continue
             try:
                 # Check duration periodically
                 batch_counter += 1
                 if self.duration_minutes and batch_counter % self.CHECK_DURATION_INTERVAL == 0:
-                    elapsed = (datetime.now() - self.start_time).total_seconds()
-                    if elapsed >= self.duration_minutes * 60:
+                    # Use paused_elapsed to correctly track real running time
+                    running_seconds = self.paused_elapsed + (datetime.now() - self.start_time).total_seconds()
+                    if running_seconds >= self.duration_minutes * 60:
                         log(f"⏰ Target {self.target_id} duration expired ({self.duration_minutes} min)")
                         break
                 
@@ -440,21 +501,30 @@ class TargetWorker:
     async def get_stats(self) -> dict:
         """Get worker statistics"""
         async with self.lock:
+            # Calculate total running seconds (excluding paused time)
+            if self.paused and self.pause_start_time:
+                running_seconds = self.paused_elapsed
+            else:
+                running_seconds = self.paused_elapsed + (datetime.now() - self.start_time).total_seconds()
             return {
                 "target_id": self.target_id,
                 "active": self.active,
+                "paused": self.paused,
                 "added_by": self.added_by,
                 "start_time": self.start_time.isoformat(),
+                "start_timestamp": int(self.start_time.timestamp()),
                 "duration_minutes": self.duration_minutes,
+                "running_seconds": int(running_seconds),
                 "total_batches": self.total_batches,
                 "successful_batches": self.successful_batches,
                 "failed_batches": self.failed_batches,
                 "total_packets": self.total_packets,
                 "current_account": self.current_account,
                 "unique_accounts_used": len(self.accounts_used_in_rotation),
-                "accounts_used_list": self.accounts_used_in_rotation[-10:],  # Last 10
+                "accounts_used_list": self.accounts_used_in_rotation[-10:],
                 "skipped_accounts": len(self.skipped_accounts),
-                "last_batch": self.last_batch_time.isoformat() if self.last_batch_time else None
+                "last_batch": self.last_batch_time.isoformat() if self.last_batch_time else None,
+                "last_batch_timestamp": int(self.last_batch_time.timestamp()) if self.last_batch_time else None
             }
 
 
@@ -1243,7 +1313,14 @@ async def start_spam():
         
     client_id = user.get('email')
     target_id = request.args.get('user_id')
-    duration = request.args.get('duration', type=int)
+    duration_arg = request.args.get('duration')
+    if duration_arg == 'unlimited':
+        duration = None
+    else:
+        try:
+            duration = int(duration_arg) if duration_arg else None
+        except:
+            duration = None
     is_admin = (client_id.lower() == ADMIN_EMAIL)
     
     if not target_id:
@@ -1350,7 +1427,8 @@ async def start_spam():
     return jsonify({"status": "success", "result": result})
 
 import os
-from quart import render_template, send_from_directory
+# from quart import render_template, send_from_directory (consolidated at top)
+from quart import send_from_directory
 
 @app.route('/favicon.png')
 async def favicon_png():
@@ -1393,13 +1471,17 @@ async def home():
         if not is_admin and email not in approved_users:
             return redirect('/waiting')
             
-        return await render_template('index.html', user=user, is_admin=is_admin,
+        resp = await make_response(await render_template('index.html', user=user, is_admin=is_admin,
             role=role, limits=limits, 
             google_client_id=GOOGLE_CLIENT_ID, banned=False, 
-            access_expiry=access_expiry)
+            access_expiry=access_expiry))
+        resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+        return resp
             
-    return await render_template('index.html', user=user, is_admin=is_admin,
-        google_client_id=GOOGLE_CLIENT_ID, banned=(banned == '1'))
+    resp = await make_response(await render_template('index.html', user=user, is_admin=is_admin,
+        google_client_id=GOOGLE_CLIENT_ID, banned=(banned == '1')))
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 @app.route('/waiting')
 async def waiting_room():
@@ -1510,7 +1592,9 @@ async def admin_panel():
     user = session.get('user')
     if not user or user.get('email', '').lower() != ADMIN_EMAIL:
         return "<h1 style='color:red; text-align:center; margin-top:50px;'>ACCESS DENIED: Administrator Privileges Required.</h1>"
-    return await render_template('admin.html')
+    resp = await make_response(await render_template('admin.html'))
+    resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
+    return resp
 
 @app.route('/google_login', methods=['POST'])
 async def google_login():
@@ -1629,6 +1713,53 @@ async def get_status():
     result = await api.get_system_status()
     return jsonify(result)
 
+@app.route('/api/delete_target', methods=['GET'])
+async def delete_target():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized: Please log in"})
+        
+    client_id = user.get('email')
+    is_admin = (client_id.lower() == ADMIN_EMAIL)
+    target_id = request.args.get('user_id')
+    
+    if not target_id:
+        return jsonify({"status": "error", "message": "Please enter user_id"})
+    
+    # 1. Check legacy active_spam_targets (if any)
+    async with active_spam_lock:
+        if target_id in active_spam_targets:
+            # Cannot really stop an individual target in legacy easily without halting all, 
+            # but we can remove it from the list
+            del active_spam_targets[target_id]
+            log(f"🗑️ Legacy target deleted: {target_id} (by {client_id})")
+
+    # 2. Check TargetManager
+    result = await target_manager.remove_target(target_id, client_id)
+    return jsonify(result)
+
+@app.route('/pause', methods=['GET'])
+async def pause_target_route():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized: Please log in"})
+    target_id = request.args.get('user_id')
+    if not target_id:
+        return jsonify({"status": "error", "message": "Please enter user_id"})
+    result = await target_manager.pause_target(target_id)
+    return jsonify(result)
+
+@app.route('/resume', methods=['GET'])
+async def resume_target_route():
+    user = session.get('user')
+    if not user:
+        return jsonify({"status": "error", "message": "Unauthorized: Please log in"})
+    target_id = request.args.get('user_id')
+    if not target_id:
+        return jsonify({"status": "error", "message": "Please enter user_id"})
+    result = await target_manager.resume_target(target_id)
+    return jsonify(result)
+
 @app.route('/accounts', methods=['GET'])
 async def get_accounts():
     try:
@@ -1666,16 +1797,28 @@ async def get_targets():
             if stats:
                 owner = stats.get('added_by', 'unknown')
                 if is_admin or owner == client_id:
+                    # Compute server-side remaining seconds
+                    dur_secs = stats.get('duration_minutes')
+                    run_secs = stats.get('running_seconds', 0)
+                    if dur_secs is None:
+                        rem_secs = None  # unlimited
+                    else:
+                        rem_secs = max(0, int(dur_secs * 60 - run_secs))
+
                     targets_data.append({
                         'uid': target_id,
                         'status': 'active' if stats.get('active') else 'stopped',
+                        'paused': stats.get('paused', False),
                         'start_time': stats.get('start_time'),
+                        'start_timestamp': stats.get('start_timestamp'),
                         'added_by': owner if is_admin else None,
                         'duration': stats.get('duration_minutes'),
+                        'remaining_seconds': rem_secs,
                         'total_dispatches': stats.get('total_dispatches', 0),
                         'successful_dispatches': stats.get('successful_dispatches', 0),
                         'total_packets': stats.get('total_packets', 0),
-                        'last_dispatch': stats.get('last_dispatch')
+                        'last_dispatch': stats.get('last_dispatch'),
+                        'last_dispatch_timestamp': stats.get('last_batch_timestamp')
                     })
         
         # Also include legacy targets for backward compatibility
@@ -1696,6 +1839,7 @@ async def get_targets():
                         'uid': target_id,
                         'status': 'active' if target_info['active'] else 'stopped',
                         'start_time': target_info['start_time'].isoformat() if 'start_time' in target_info else None,
+                        'start_timestamp': int(target_info['start_time'].timestamp()) if 'start_time' in target_info else None,
                         'added_by': owner if is_admin else None,
                         'duration': dur,
                         'remaining_seconds': remaining,

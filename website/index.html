@@ -624,7 +624,8 @@
 
         .target-item.inactive {
             border-left-color: var(--text-dim);
-            opacity: 0.65;
+            opacity: 0.85;
+            /* Increased from 0.65 for better visibility of IDs */
         }
 
         .uid-tag {
@@ -957,6 +958,22 @@
             background: rgba(255, 0, 60, 0.05) !important;
         }
 
+        /* ── ACTION MODAL THEMES ── */
+        .modal-card.theme-danger::before {
+            background: var(--danger);
+            box-shadow: 0 0 15px var(--danger);
+        }
+
+        .modal-card.theme-warn::before {
+            background: var(--warn);
+            box-shadow: 0 0 15px var(--warn);
+        }
+
+        .modal-card.theme-primary::before {
+            background: var(--primary);
+            box-shadow: 0 0 15px var(--primary);
+        }
+
         /* ── RESPONSIVE ────────────────────────────────── */
         @media (max-width: 600px) {
             h1 {
@@ -1252,8 +1269,8 @@
                         </select>
                     </div>
                 </div>
-                <button class="btn" onclick="addTarget()">&#x25B6; Deploy Target</button>
-                <button class="btn btn-danger" onclick="stopAll()">&#x25A0; Halt All</button>
+                <button class="btn" onclick="addTarget()">&#x25B6; START</button>
+                <button class="btn btn-danger" onclick="stopAll()">&#x25A0; STOP ALL</button>
             </div>
             <div class="target-list" id="targetList"></div>
         </div>
@@ -1265,8 +1282,8 @@
             <ul style="color: var(--text-dim); font-size: 0.75rem; line-height: 1.8; padding-left: 20px; margin: 0;">
                 <li>প্রথমে <strong>Target UID</strong> বক্সে আপনার কাঙ্খিত UID লিখুন।</li>
                 <li>কতক্ষণের জন্য স্প্যাম করতে চান তার <strong>Time</strong> (Minute/Hour/Day) নির্বাচন করুন।</li>
-                <li><strong>Deploy Target</strong> বাটনে ক্লিক করে কার্যক্রম শুরু করুন।</li>
-                <li>সবগুলো টার্গেট একসাথে বন্ধ করতে <strong>Halt All</strong> বাটনে ক্লিক করুন।</li>
+                <li>&#x25B6; <strong>START</strong> বাটনে ক্লিক করে কার্যক্রম শুরু করুন।</li>
+                <li>সবগুলো টার্গেট একসাথে বন্ধ করতে <strong>STOP ALL</strong> বাটনে ক্লিক করুন।</li>
             </ul>
         </div>
 
@@ -1346,6 +1363,24 @@
         </div>
     </div>
 
+    <!-- Universal Action Modal (Confirm/Alert) -->
+    <div id="actionModal" class="modal-overlay">
+        <div class="modal-card" id="actionModalCard">
+            <div class="modal-title" id="actionModalTitle">
+                <span>&#x26A0;</span> SYSTEM OVERRIDE CONFIRMATION
+            </div>
+            <div class="modal-body">
+                <p id="actionModalMsg" style="font-size: 0.8rem; line-height: 1.5; letter-spacing: 0.5px; color: #fff;">
+                    Are you sure you want to proceed with this administrative action?
+                </p>
+                <div class="modal-actions">
+                    <button class="modal-btn cancel" id="actionCancelBtn" onclick="closeActionModal()">CANCEL</button>
+                    <button class="modal-btn" id="actionConfirmBtn">CONFIRM</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Edit Duration Modal -->
     <div id="editModal" class="modal-overlay">
         <div class="modal-card">
@@ -1412,6 +1447,67 @@
                 setInterval(draw, 45);
             })();
 
+            /* ── MODAL SYSTEM ── */
+            let modalCallback = null;
+
+            function showConfirm(title, message, theme, callback) {
+                const modal = document.getElementById('actionModal');
+                const card = document.getElementById('actionModalCard');
+                const titleEl = document.getElementById('actionModalTitle');
+                const msgEl = document.getElementById('actionModalMsg');
+                const cancelBtn = document.getElementById('actionCancelBtn');
+                const confirmBtn = document.getElementById('actionConfirmBtn');
+
+                card.className = "modal-card " + theme;
+                titleEl.innerHTML = `<span>&#x26A0;</span> ${title}`;
+                msgEl.textContent = message;
+                cancelBtn.style.display = 'block';
+
+                modalCallback = callback;
+                confirmBtn.onclick = () => {
+                    if (modalCallback) modalCallback();
+                    closeActionModal();
+                };
+
+                modal.style.display = 'flex';
+            }
+
+            function showHackerAlert(title, message, theme) {
+                const modal = document.getElementById('actionModal');
+                const card = document.getElementById('actionModalCard');
+                const titleEl = document.getElementById('actionModalTitle');
+                const msgEl = document.getElementById('actionModalMsg');
+                const cancelBtn = document.getElementById('actionCancelBtn');
+                const confirmBtn = document.getElementById('actionConfirmBtn');
+
+                card.className = "modal-card " + theme;
+                titleEl.innerHTML = `<span>&#x1F4AC;</span> ${title}`;
+                msgEl.textContent = message;
+                cancelBtn.style.display = 'none'; // No cancel for simple alerts
+
+                confirmBtn.onclick = closeActionModal;
+                modal.style.display = 'flex';
+            }
+
+            function closeActionModal() {
+                document.getElementById('actionModal').style.display = 'none';
+                modalCallback = null;
+            }
+
+            /* ─── TARGET COUNTDOWN STORE ────────────────────── */
+            // Maps uid -> { remaining: N, lastUpdate: Date.now() }
+            const timerStore = {};
+
+            function fmtHMS(sec) {
+                if (sec === null || sec === undefined) return '♾️ Unlimited';
+                sec = Math.max(0, Math.floor(sec));
+                const h = Math.floor(sec / 3600);
+                const m = Math.floor((sec % 3600) / 60);
+                const s = sec % 60;
+                if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+                return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            }
+
             /* ─── TARGET LIST ───────────────────────────────────── */
             function updateTargets() {
                 if (!document.getElementById('targetList')) return;
@@ -1432,38 +1528,37 @@
                             return;
                         }
 
-                        d.targets.sort((a, b) => {
-                            let tA = a.start_time ? new Date(a.start_time).getTime() : 0;
-                            let tB = b.start_time ? new Date(b.start_time).getTime() : 0;
-                            return tB - tA;
+                        d.targets.sort((a, b) => (b.start_timestamp || 0) - (a.start_timestamp || 0));
+
+                        // Sync timer store from server values
+                        d.targets.forEach(t => {
+                            if (!t.paused) {
+                                timerStore[t.uid] = { remaining: t.remaining_seconds, lastUpdate: Date.now() };
+                            } else {
+                                // Paused: freeze the value from server
+                                timerStore[t.uid] = { remaining: t.remaining_seconds, lastUpdate: null };
+                            }
                         });
 
                         list.innerHTML = d.targets.map(t => {
                             let uptimeStr = '--';
-                            if (t.start_time) {
-                                const diff = Math.floor((new Date() - new Date(t.start_time)) / 1000);
+                            const now = Math.floor(Date.now() / 1000);
+
+                            if (t.start_timestamp) {
+                                const diff = Math.max(0, now - t.start_timestamp);
                                 if (diff < 60) uptimeStr = diff + 's';
                                 else if (diff < 3600) uptimeStr = Math.floor(diff / 60) + 'm ' + (diff % 60) + 's';
                                 else uptimeStr = Math.floor(diff / 3600) + 'h ' + Math.floor((diff % 3600) / 60) + 'm';
                             }
 
                             let durationStr = '';
-                            if (t.duration === null || t.duration === 0) {
+                            if (t.duration === null || t.duration === undefined) {
                                 durationStr = `<span class="user-badge" style="border-color: var(--primary); color: var(--primary); margin-left:8px;">♾️ Unlimited</span>`;
                             } else {
-                                // Calculate remaining
-                                const start = new Date(t.start_time);
-                                const now = new Date();
-                                const elapsed = (now - start) / 1000 / 60;
-                                const remainingMins = Math.max(0, t.duration - elapsed);
-
-                                let remStr = '';
-                                if (remainingMins < 1) remStr = Math.floor(remainingMins * 60) + 's';
-                                else if (remainingMins < 60) remStr = Math.floor(remainingMins) + 'm';
-                                else if (remainingMins < 1440) remStr = Math.floor(remainingMins / 60) + 'h ' + Math.floor(remainingMins % 60) + 'm';
-                                else remStr = Math.floor(remainingMins / 1440) + 'd ' + Math.floor((remainingMins % 1440) / 60) + 'h';
-
-                                durationStr = `<span class="user-badge" style="border-color: var(--warn); color: var(--warn); margin-left:8px;">⏳ ${remStr} left</span>`;
+                                const remSec = t.remaining_seconds;
+                                const remFmt = fmtHMS(remSec);
+                                const color = (remSec !== null && remSec < 30) ? 'var(--danger)' : 'var(--warn)';
+                                durationStr = `<span class="user-badge" id="rem_${t.uid}" style="border-color: ${color}; color: ${color}; margin-left:8px;">⏳ ${remFmt}</span>`;
                             }
 
                             let userBadge = '';
@@ -1472,26 +1567,64 @@
                             }
 
                             const isActive = t.status === 'active';
+                            const isPaused = t.paused === true;
+
+                            // Pause/Resume button (only for active targets)
+                            let pauseBtn = '';
+                            if (isActive) {
+                                if (isPaused) {
+                                    pauseBtn = `<button class="btn btn-sm" style="border-color: var(--primary); color: var(--primary); margin-right:5px;"
+                                    onclick="fetch('/resume?user_id=${t.uid}').then(updateTargets)" title="Resume">&#x25B6; UNPAUSE</button>`;
+                                } else {
+                                    pauseBtn = `<button class="btn btn-sm" style="border-color: var(--warn); color: var(--warn); margin-right:5px;"
+                                    onclick="fetch('/pause?user_id=${t.uid}').then(updateTargets)" title="Pause">&#x23F8; PAUSE</button>`;
+                                }
+                            }
+
+                            const pausedLabel = isPaused ? ' <span style="color:var(--warn);font-size:0.65rem;">⏸ PAUSED</span>' : '';
+
                             return `
-                        <div class="target-item ${isActive ? '' : 'inactive'}">
-                            <span class="uid-tag">
-                                <div class="status-dot" title="${t.status}"></div>
-                                UID: ${t.uid} ${userBadge} ${durationStr}
-                            </span>
-                            <div class="target-actions">
-                                <span class="uptime-tag">&#x23F1; ${uptimeStr}</span>
-                                <button class="btn btn-sm" style="border-color: var(--primary2); color: var(--primary2); margin-right: 5px;" 
-                                    onclick="openEditModal('${t.uid}', ${t.duration || 'null'})" title="Edit Duration">✏️</button>
-                                <button class="btn btn-sm ${isActive ? 'btn-danger' : ''}"
-                                    onclick="fetch('/${isActive ? 'stop' : 'spam'}?user_id=${t.uid}').then(updateTargets)">
-                                    ${isActive ? 'HALT' : 'RESUME'}
-                                </button>
-                            </div>
+                    <div class="target-item ${isActive ? '' : 'inactive'}">
+                        <span class="uid-tag">
+                            <div class="status-dot" title="${t.status}"></div>
+                            UID: ${t.uid} ${userBadge} ${durationStr}${pausedLabel}
+                        </span>
+                        <div class="target-actions">
+                            <span class="uptime-tag">&#x23F1; ${uptimeStr}</span>
+                            <button class="btn btn-sm" style="border-color: var(--primary2); color: var(--primary2); margin-right: 5px;"
+                                onclick="openEditModal('${t.uid}', ${t.duration})" title="Edit Duration">✏️</button>
+                            ${pauseBtn}
+                            <button class="btn btn-sm ${isActive ? 'btn-danger' : ''}" style="${!isActive ? 'border-color: var(--primary); color: var(--primary);' : ''}"
+                                onclick="fetch('/${isActive ? 'stop' : 'spam'}?user_id=${t.uid}&duration=${t.duration === null || t.duration === undefined ? 'unlimited' : t.duration}').then(updateTargets)">
+                                ${isActive ? 'STOP' : 'START'}
+                            </button>
+                            ${!isActive ? `<button class="btn btn-sm btn-danger" style="margin-left:5px; border-color: #ff3c00; color: #ff3c00;" onclick="if(confirm('Delete target ${t.uid}?')) fetch('/api/delete_target?user_id=${t.uid}').then(updateTargets)">DELETE</button>` : ''}
                         </div>
-                    `;
+                    </div>
+                `;
                         }).join('');
                     }).catch(console.error);
             }
+
+            // Live countdown ticker — decrements every second without waiting for poll
+            setInterval(() => {
+                Object.entries(timerStore).forEach(([uid, entry]) => {
+                    if (entry.lastUpdate === null) return; // paused - don't decrement
+                    if (entry.remaining === null) return; // unlimited
+                    const elapsed = (Date.now() - entry.lastUpdate) / 1000;
+                    entry.remaining = Math.max(0, entry.remaining - elapsed);
+                    entry.lastUpdate = Date.now();
+                    const el = document.getElementById('rem_' + uid);
+                    if (el) {
+                        const sec = Math.floor(entry.remaining);
+                        const fmt = fmtHMS(sec);
+                        const color = sec < 30 ? 'var(--danger)' : 'var(--warn)';
+                        el.style.color = color;
+                        el.style.borderColor = color;
+                        el.textContent = '⏳ ' + fmt;
+                    }
+                });
+            }, 1000);
 
             // Lock handling for FREE users
             document.addEventListener('DOMContentLoaded', function () {
@@ -1518,6 +1651,15 @@
                 const dur = document.getElementById('targetDuration');
                 const unit = document.getElementById('durationUnit');
                 if (!uid || !uid.value.trim()) return;
+
+                const uidVal = uid.value.trim();
+
+                // UID Validation: 7 to 12 digits
+                const uidIsNumeric = /^\d+$/.test(uidVal);
+                if (!uidIsNumeric || uidVal.length < 7 || uidVal.length > 12) {
+                    showHackerAlert("INVALID UID", "UID must be between 7 and 12 digits long. Please enter a valid UID.", 'theme-danger');
+                    return;
+                }
 
                 // CHECK EXPIRY
                 const banner = document.getElementById('expiryBanner');
@@ -1564,7 +1706,7 @@
                             document.getElementById('limitReasonText').innerText = d.message;
                             document.getElementById('limitWarningModal').style.display = 'flex';
                         } else {
-                            alert(d.message);
+                            showHackerAlert("DEPLOYMENT ERROR", d.message, 'theme-danger');
                         }
                     } else {
                         updateTargets();
@@ -1579,6 +1721,11 @@
             let currentEditUid = null;
 
             function openEditModal(uid, currentMinutes) {
+                // Sanitize input: handle various null-ish values
+                if (currentMinutes === 'null' || currentMinutes === undefined || currentMinutes === null) {
+                    currentMinutes = null;
+                }
+
                 currentEditUid = uid;
                 document.getElementById('modalTargetUid').textContent = uid;
 
@@ -1642,18 +1789,35 @@
                     const val = parseFloat(valInput.value) || 0;
                     const unit = parseInt(unitSelect.value);
                     totalMins = Math.floor(val * unit);
+
+                    if (isNaN(val) || (val === 0 && unitSelect.value !== 'unlimited')) {
+                        showHackerAlert("INVALID INPUT", "Please enter a non-zero numeric value.", 'theme-warn');
+                        return;
+                    }
+
+                    // Confirm negative subtraction
+                    if (val < 0) {
+                        showConfirm("SUBTRACT TIME?", `Do you want to subtract ${Math.abs(totalMins)} minutes from target ${currentEditUid}?`, 'theme-warn', () => {
+                            sendEditRequest(currentEditUid, totalMins);
+                        });
+                        return;
+                    }
                 }
 
+                sendEditRequest(currentEditUid, totalMins);
+            }
+
+            function sendEditRequest(uid, totalMins) {
                 fetch('/api/edit_duration', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ uid: currentEditUid, duration: totalMins })
+                    body: JSON.stringify({ uid: uid, duration: totalMins })
                 }).then(r => r.json()).then(d => {
                     if (d.status === 'success') {
                         updateTargets();
                         closeEditModal();
                     } else {
-                        alert(d.message);
+                        showHackerAlert("CALIBRATION ERROR", d.message, 'theme-danger');
                     }
                 });
             }
