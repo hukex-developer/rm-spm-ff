@@ -1305,6 +1305,10 @@ async def send_spam_from_all_accounts(target_id):
 
 api = SimpleAPI()
 
+@app.route('/health')
+async def health_check():
+    return jsonify({"status": "ok"}), 200
+
 @app.route('/spam', methods=['GET'])
 async def start_spam():
     user = session.get('user')
