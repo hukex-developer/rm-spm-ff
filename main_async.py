@@ -541,8 +541,8 @@ logged_in_users = {}        # email -> {name, picture, last_seen (ISO str)}
 def load_user_data():
     global banned_users, approved_users, pending_approvals, user_messages, logged_in_users
     try:
-        if os.path.exists('users.json'):
-            with open('users.json', 'r', encoding='utf-8') as f:
+        if os.path.exists('user.json'):
+            with open('user.json', 'r', encoding='utf-8') as f:
                 d = json.load(f)
                 banned_users = set(d.get('banned', []))
                 
@@ -563,11 +563,11 @@ def load_user_data():
                 logged_in_users = d.get('logged_in', {})
             log("💾 User database loaded successfully.")
     except Exception as e:
-        log(f"⚠️ Error loading users.json: {e}")
+        log(f"⚠️ Error loading user.json: {e}")
 
 def save_user_data():
     try:
-        with open('users.json', 'w', encoding='utf-8') as f:
+        with open('user.json', 'w', encoding='utf-8') as f:
             # Note: approved_users is now directly dumped as dict
             json.dump({
                 'banned': list(banned_users),
@@ -577,7 +577,7 @@ def save_user_data():
                 'logged_in': logged_in_users
             }, f, indent=4)
     except Exception as e:
-        log(f"⚠️ Error saving users.json: {e}")
+        log(f"⚠️ Error saving user.json: {e}")
 
 load_user_data()
 
