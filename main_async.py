@@ -63,10 +63,38 @@ class TargetManager:
         
     async def add_target(self, target_id: str, duration_minutes: int = None, 
                          added_by: str = 'system', client_limits: dict = None) -> dict:
-        """Add a new target and start dispatching instantly with progressive rotation"""
+        """Add a new target or update existing target's duration"""
         async with self.target_lock:
             if target_id in self.targets:
-                return {"status": "error", "message": f"Target {target_id} already active"}
+                # Additive/Subtractive logic
+                worker = self.targets[target_id]
+                if duration_minutes is None:
+                    # Explicit None means set to Unlimited
+                    worker.duration_minutes = None
+                    msg = f"Target {target_id} updated to UNLIMITED duration"
+                else:
+                    if worker.duration_minutes is None:
+                        # If was unlimited, and we add time, it starts counting from NOW
+                        worker.duration_minutes = duration_minutes
+                        worker.start_time = datetime.now()
+                        msg = f"Target {target_id} (previously unlimited) set to {duration_minutes} min duration"
+                    else:
+                        # Standard additive/subtractive
+                        worker.duration_minutes += duration_minutes
+                        msg = f"Target {target_id} duration updated by {duration_minutes} min (Total: {worker.duration_minutes} min)"
+                
+                # Check if it should be stopped (if new duration <= 0 and not unlimited)
+                if worker.duration_minutes is not None and worker.duration_minutes <= 0:
+                    log(f"⏰ Target {target_id} duration exhausted by update ({worker.duration_minutes} min)")
+                    worker._stop_event.set()
+                
+                log(f"✏️ TARGET UPDATED: {target_id} (by {added_by}): {msg}")
+                return {
+                    "status": "success", 
+                    "message": msg,
+                    "target_id": target_id,
+                    "duration": worker.duration_minutes
+                }
             
             # Create target worker with rotation settings
             worker = TargetWorker(target_id, duration_minutes, added_by, client_limits)
@@ -111,6 +139,11 @@ class TargetManager:
             if target_id not in self.targets:
                 return None
             return await self.targets[target_id].get_stats()
+
+    async def update_target_duration(self, target_id: str, minutes: int = None) -> dict:
+        """Directly update a target's duration (additive if sign exists, otherwise can be additive)"""
+        # For simplicity, we'll reuse the add_target logic which is now additive
+        return await self.add_target(target_id, minutes)
     
     async def update_account_rotation(self, account_id: str):
         """Update last used timestamp and add to recently used list"""
@@ -1971,20 +2004,32 @@ async def edit_duration():
     new_duration = (data or {}).get('duration')  # minutes, None = unlimited
     client_id = user.get('email', '').lower()
     is_admin = (client_id == ADMIN_EMAIL)
+    
     try:
         new_duration = int(new_duration) if new_duration is not None else None
     except (TypeError, ValueError):
         return jsonify({"status": "error", "message": "Invalid duration"})
+
+    # Update through TargetManager for worker synchronization
+    tm_result = await target_manager.add_target(target_uid, new_duration, added_by=client_id)
+    
+    # Update legacy active_spam_targets for consistency
     async with active_spam_lock:
-        if target_uid not in active_spam_targets:
-            return jsonify({"status": "error", "message": "Target not found"})
-        info = active_spam_targets[target_uid]
-        if not is_admin and info.get('added_by') != client_id:
-            return jsonify({"status": "error", "message": "Permission denied"})
-        info['duration'] = new_duration
-        info['start_time'] = datetime.now()  # reset timer from now
-    log(f"✏️ Duration updated for {target_uid}: {new_duration} min by {client_id}")
-    return jsonify({"status": "success", "message": f"Duration set to {new_duration} min"})
+        if target_uid in active_spam_targets:
+            info = active_spam_targets[target_uid]
+            if not is_admin and info.get('added_by') != client_id:
+                return jsonify({"status": "error", "message": "Permission denied"})
+            
+            # In TargetManager we made it additive, so we should sync that here
+            worker_info = await target_manager.get_target_info(target_uid)
+            if worker_info:
+                info['duration'] = worker_info.get('duration_minutes')
+                # Note: We don't necessarily reset start_time in legacy if we want to match worker exactly
+            else:
+                info['duration'] = new_duration
+                info['start_time'] = datetime.now()
+
+    return jsonify(tm_result)
 
 # ==================== BACKGROUND TASKS ====================
 

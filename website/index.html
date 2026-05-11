@@ -1117,6 +1117,11 @@
             </div>
         </div>
 
+        <!-- Hidden config for JS access -->
+        <div id="client-config" data-is-banned="{{ 'true' if banned else 'false' }}"
+            data-is-logged-in="{{ 'true' if user else 'false' }}" data-user-role="{{ role or 'USER' }}"
+            style="display: none;"></div>
+
         {% if access_expiry %}
         <div class="expiry-banner" id="expiryBanner" data-expiry="{{ access_expiry }}">
             <span id="expiryText">&#x231B; Calculating Time Remaining...</span>
@@ -1217,11 +1222,12 @@
                             title="Duration value" {% if role=='USER' %}value="1" readonly class="locked-input" {% endif
                             %}>
                         <select id="durationUnit"
-                            style="flex: 1; background: rgba(0,255,65,0.08); border: 1px solid var(--border); color: var(--primary2); padding: 5px; border-radius: 0 3px 3px 0; font-family: var(--font); outline: none;"
+                            style="flex: 1; background: rgba(0,229,204,0.08); border: 1px solid var(--border); color: var(--primary2); padding: 5px; border-radius: 0 3px 3px 0; font-family: var(--font); outline: none;"
                             {% if role=='USER' %}disabled class="locked-input" {% endif %}>
                             <option value="1">Min</option>
                             <option value="60">Hour</option>
                             <option value="1440">Day</option>
+                            <option value="unlimited">Unlimited</option>
                         </select>
                     </div>
                 </div>
@@ -1339,6 +1345,7 @@
                             <option value="1">Min</option>
                             <option value="60">Hour</option>
                             <option value="1440">Day</option>
+                            <option value="unlimited">Unlimited</option>
                         </select>
                     </div>
                     <div class="modal-actions">
@@ -1420,14 +1427,20 @@
                             }
 
                             let durationStr = '';
-                            const remSecs = t.remaining_seconds;
-                            if (remSecs !== null && remSecs !== undefined && !isNaN(parseFloat(remSecs))) {
-                                const rem = Math.max(0, parseInt(remSecs));
+                            if (t.duration === null || t.duration === 0) {
+                                durationStr = `<span class="user-badge" style="border-color: var(--primary); color: var(--primary); margin-left:8px;">♾️ Unlimited</span>`;
+                            } else {
+                                // Calculate remaining
+                                const start = new Date(t.start_time);
+                                const now = new Date();
+                                const elapsed = (now - start) / 1000 / 60;
+                                const remainingMins = Math.max(0, t.duration - elapsed);
+
                                 let remStr = '';
-                                if (rem < 60) remStr = rem + 's';
-                                else if (rem < 3600) remStr = Math.floor(rem / 60) + 'm ' + (rem % 60) + 's';
-                                else if (rem < 86400) remStr = Math.floor(rem / 3600) + 'h ' + Math.floor((rem % 3600) / 60) + 'm';
-                                else remStr = Math.floor(rem / 86400) + 'd ' + Math.floor((rem % 86400) / 3600) + 'h';
+                                if (remainingMins < 1) remStr = Math.floor(remainingMins * 60) + 's';
+                                else if (remainingMins < 60) remStr = Math.floor(remainingMins) + 'm';
+                                else if (remainingMins < 1440) remStr = Math.floor(remainingMins / 60) + 'h ' + Math.floor(remainingMins % 60) + 'm';
+                                else remStr = Math.floor(remainingMins / 1440) + 'd ' + Math.floor((remainingMins % 1440) / 60) + 'h';
 
                                 durationStr = `<span class="user-badge" style="border-color: var(--warn); color: var(--warn); margin-left:8px;">⏳ ${remStr} left</span>`;
                             }
@@ -1497,23 +1510,29 @@
                 const userRole = '{{ role }}';
 
                 if (dur && dur.value) {
-                    let val = parseFloat(dur.value);
-                    let unitVal = parseInt(unit.value || 1);
+                    if (unit.value === 'unlimited') {
+                        url += '&duration=0'; // In backend we'll treat 0 as potentially unlimited if sent via special unit
+                    } else {
+                        let val = parseFloat(dur.value);
+                        let unitVal = parseInt(unit.value || 1);
 
-                    if (userRole === 'USER') {
-                        const totalMins = Math.floor(val * unitVal);
-                        if (totalMins > 1) {
-                            // Show warning and force 1 min
-                            document.getElementById('limitReasonText').innerText = "Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!";
-                            document.getElementById('limitWarningModal').style.display = 'flex';
-                            url += '&duration=1';
+                        if (userRole === 'USER') {
+                            const totalMins = Math.floor(val * unitVal);
+                            if (totalMins > 1) {
+                                // Show warning and force 1 min
+                                document.getElementById('limitReasonText').innerText = "Free users are limited to 1 minute per target. Upgrade to PREMIUM to set custom durations!";
+                                document.getElementById('limitWarningModal').style.display = 'flex';
+                                url += '&duration=1';
+                            } else {
+                                url += '&duration=' + totalMins;
+                            }
                         } else {
+                            const totalMins = Math.floor(val * unitVal);
                             url += '&duration=' + totalMins;
                         }
-                    } else {
-                        const totalMins = Math.floor(val * unitVal);
-                        url += '&duration=' + totalMins;
                     }
+                } else if (unit.value === 'unlimited' && userRole !== 'USER') {
+                    url += '&duration=0';
                 } else if (userRole === 'USER') {
                     url += '&duration=1';
                 }
@@ -1547,7 +1566,7 @@
 
                 if (currentMinutes === null || currentMinutes === 0) {
                     valInput.value = '';
-                    unitSelect.value = '1';
+                    unitSelect.value = 'unlimited';
                 } else if (currentMinutes % 1440 === 0) {
                     valInput.value = currentMinutes / 1440;
                     unitSelect.value = '1440';
@@ -1592,9 +1611,17 @@
                     return;
                 }
 
-                const val = parseFloat(document.getElementById('modalDurationVal').value) || 0;
-                const unit = parseInt(document.getElementById('modalDurationUnit').value);
-                const totalMins = Math.floor(val * unit);
+                const valInput = document.getElementById('modalDurationVal');
+                const unitSelect = document.getElementById('modalDurationUnit');
+                let totalMins = null;
+
+                if (unitSelect.value === 'unlimited') {
+                    totalMins = null;
+                } else {
+                    const val = parseFloat(valInput.value) || 0;
+                    const unit = parseInt(unitSelect.value);
+                    totalMins = Math.floor(val * unit);
+                }
 
                 fetch('/api/edit_duration', {
                     method: 'POST',
@@ -1616,9 +1643,6 @@
                 if (event.target == modal) closeEditModal();
             }
 
-            const uidInput = document.getElementById('newTargetId');
-            if (uidInput) uidInput.addEventListener('keypress', e => { if (e.key === 'Enter') addTarget(); });
-
             function stopAll() {
                 fetch('/api/targets')
                     .then(r => r.json())
@@ -1630,13 +1654,15 @@
                     });
             }
 
-            {% if user %}
-            const isBannedView = "{{ 'true' if banned else 'false' }}" === 'true';
-            const isLoggedIn = true;
-            {% else %}
-            const isBannedView = false;
-            const isLoggedIn = false;
-            {% endif %}
+            const uidInput = document.getElementById('newTargetId');
+            if (uidInput) uidInput.addEventListener('keypress', e => { if (e.key === 'Enter') addTarget(); });
+
+            // State initialization from data attributes
+            const configEl = document.getElementById('client-config');
+            const isBannedView = configEl.dataset.isBanned === 'true';
+            const isLoggedIn = configEl.dataset.isLoggedIn === 'true';
+            const userRole = configEl.dataset.userRole;
+
 
             function updateMetrics() {
                 if (isBannedView || !isLoggedIn) return;
@@ -1650,7 +1676,7 @@
                         }
 
                         // Check for ROLE change (e.g. USER to PREMIUM)
-                        const currentRole = '{{ role }}'.trim().toUpperCase();
+                        const currentRole = userRole.trim().toUpperCase();
                         if (d.user_role && d.user_role.trim().toUpperCase() !== currentRole) {
                             location.reload();
                             return;
