@@ -1630,10 +1630,16 @@
                     });
             }
 
+            {% if user %}
             const isBannedView = "{{ 'true' if banned else 'false' }}" === 'true';
+            const isLoggedIn = true;
+            {% else %}
+            const isBannedView = false;
+            const isLoggedIn = false;
+            {% endif %}
 
             function updateMetrics() {
-                if (isBannedView) return;
+                if (isBannedView || !isLoggedIn) return;
                 fetch('/api/metrics')
                     .then(r => r.json())
                     .then(d => {
@@ -1669,14 +1675,17 @@
             }
 
             document.addEventListener('DOMContentLoaded', () => {
-                updateTargets();
-                updateMetrics();
-                setInterval(() => {
-                    if (!isBannedView) {
-                        updateTargets();
-                        updateMetrics();
-                    }
-                }, 2000);
+                // Only run auto-refresh for logged-in users
+                if (isLoggedIn) {
+                    updateTargets();
+                    updateMetrics();
+                    setInterval(() => {
+                        if (!isBannedView) {
+                            updateTargets();
+                            updateMetrics();
+                        }
+                    }, 2000);
+                }
             });
         </script>
 </body>
