@@ -1,15 +1,63 @@
-import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, datetime, re, socket, asyncio, secrets
+import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, re, socket, asyncio, secrets
+from datetime import datetime
 from protobuf_decoder.protobuf_decoder import Parser
 from quart import Quart, request, jsonify, render_template_string, redirect, session, make_response, render_template
 import aiohttp
 import ssl
 from byte import *
+try:
+    from google.cloud import firestore
+    import google.oauth2.service_account as sa
+except ImportError:
+    firestore = None
+
+try:
+    from pymongo import MongoClient
+except ImportError:
+    MongoClient = None
 
 # Google OAuth & Admin Config
 GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '765938806916-qhmjk726vsvikrk0pnp06ivm5u5c7hmv.apps.googleusercontent.com')
 ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'xex4569020@gmail.com').lower()
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)  
+
+BASE_DIR = os.environ.get('DATA_DIR', os.path.dirname(os.path.abspath(__file__)))
+USER_DATA_FILE = os.path.join(BASE_DIR, 'user.json')
+USER_DB_LOADED = False # Safety flag
+
+# Firestore Initialization
+db = None
+if firestore:
+    firestore_json = os.environ.get('FIRESTORE_JSON')
+    if firestore_json:
+        try:
+            creds_info = json.loads(firestore_json)
+            creds = sa.Credentials.from_service_account_info(creds_info)
+            db = firestore.Client(credentials=creds)
+            log("🔥 Firestore initialized successfully from FIRESTORE_JSON.")
+        except Exception as e:
+            log(f"⚠️ Failed to initialize Firestore from environment: {e}")
+    elif os.environ.get('GOOGLE_APPLICATION_CREDENTIALS'):
+        try:
+            db = firestore.Client()
+            log("🔥 Firestore initialized successfully from GOOGLE_APPLICATION_CREDENTIALS.")
+        except Exception as e:
+            log(f"⚠️ Failed to initialize Firestore from credentials file: {e}")
+
+# MongoDB Initialization (can be used for Firestore MongoDB API)
+mongo_client = None
+mongo_db = None
+mongo_uri = os.environ.get('MONGO_URI')
+if MongoClient and mongo_uri:
+    try:
+        mongo_client = MongoClient(mongo_uri)
+        # Extract DB name from URI or use default
+        db_name = mongo_uri.split('/')[-1].split('?')[0] or 'ff-bot-hukex'
+        mongo_db = mongo_client[db_name]
+        log(f"🍃 MongoDB initialized successfully (DB: {db_name}).")
+    except Exception as e:
+        log(f"⚠️ Failed to initialize MongoDB: {e}")
 
 # Simple file logging
 def log(msg):
@@ -550,10 +598,50 @@ user_messages = {}          # email -> customized message from admin
 logged_in_users = {}        # email -> {name, picture, last_seen (ISO str)}
 
 def load_user_data():
-    global banned_users, approved_users, pending_approvals, user_messages, logged_in_users
+    global banned_users, approved_users, pending_approvals, user_messages, logged_in_users, USER_DB_LOADED
+    
+    # 1. Try MongoDB first (if configured)
+    if mongo_db:
+        try:
+            doc = mongo_db.settings.find_one({'_id': 'user_data'})
+            if doc:
+                banned_users = set(doc.get('banned', []))
+                approved_users = doc.get('approved', {})
+                pending_approvals = doc.get('pending', {})
+                user_messages = doc.get('messages', {})
+                logged_in_users = doc.get('logged_in', {})
+                log("🍃 User data loaded successfully from Cloud MongoDB.")
+                USER_DB_LOADED = True
+                return
+            else:
+                log("ℹ️ No user data found in MongoDB collection 'settings'.")
+        except Exception as e:
+            log(f"⚠️ Error loading from MongoDB: {e}")
+
+    # 2. Try Firestore next
+    if db:
+        try:
+            doc_ref = db.collection('settings').document('user_data')
+            doc = doc_ref.get()
+            if doc.exists:
+                d = doc.to_dict()
+                banned_users = set(d.get('banned', []))
+                approved_users = d.get('approved', {})
+                pending_approvals = d.get('pending', {})
+                user_messages = d.get('messages', {})
+                logged_in_users = d.get('logged_in', {})
+                log("🔥 User data loaded successfully from Cloud Firestore.")
+                USER_DB_LOADED = True
+                return
+            else:
+                log("ℹ️ No user data found in Firestore collection 'settings/user_data'.")
+        except Exception as e:
+            log(f"⚠️ Error loading from Firestore: {e}")
+
+    # 3. Local Fallback
     try:
-        if os.path.exists('user.json'):
-            with open('user.json', 'r', encoding='utf-8') as f:
+        if os.path.exists(USER_DATA_FILE):
+            with open(USER_DATA_FILE, 'r', encoding='utf-8') as f:
                 d = json.load(f)
                 banned_users = set(d.get('banned', []))
                 
@@ -572,23 +660,49 @@ def load_user_data():
                 pending_approvals = d.get('pending', {})
                 user_messages = d.get('messages', {})
                 logged_in_users = d.get('logged_in', {})
-            log("💾 User database loaded successfully.")
+            log(f"💾 User database loaded successfully from local {USER_DATA_FILE}")
+            USER_DB_LOADED = True
+        else:
+            log(f"ℹ️ No local user database found at {USER_DATA_FILE}. Starting fresh.")
+            USER_DB_LOADED = True
     except Exception as e:
-        log(f"⚠️ Error loading user.json: {e}")
+        log(f"⚠️ Error loading local user data: {e}")
 
 def save_user_data():
+    if not USER_DB_LOADED:
+        log("⚠️ CRITICAL: Skipping save_user_data() to prevent potential data loss (database not loaded).")
+        return
+        
+    data = {
+        'banned': list(banned_users),
+        'approved': approved_users,
+        'pending': pending_approvals,
+        'messages': user_messages,
+        'logged_in': logged_in_users
+    }
+
+    # 1. Save to MongoDB if available
+    if mongo_db:
+        try:
+            mongo_db.settings.replace_one({'_id': 'user_data'}, data, upsert=True)
+            log("🍃 User data synced to Cloud MongoDB.")
+        except Exception as e:
+            log(f"⚠️ Error saving to MongoDB: {e}")
+
+    # 2. Save to Firestore if available
+    if db:
+        try:
+            db.collection('settings').document('user_data').set(data)
+            log("🔥 User data synced to Cloud Firestore.")
+        except Exception as e:
+            log(f"⚠️ Error saving to Firestore: {e}")
+
+    # 3. Always save locally as backup
     try:
-        with open('user.json', 'w', encoding='utf-8') as f:
-            # Note: approved_users is now directly dumped as dict
-            json.dump({
-                'banned': list(banned_users),
-                'approved': approved_users,
-                'pending': pending_approvals,
-                'messages': user_messages,
-                'logged_in': logged_in_users
-            }, f, indent=4)
+        with open(USER_DATA_FILE, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=4)
     except Exception as e:
-        log(f"⚠️ Error saving user.json: {e}")
+        log(f"⚠️ Error saving local user data backup: {e}")
 
 load_user_data()
 

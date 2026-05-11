@@ -7,4 +7,6 @@ protobuf-decoder==0.4.0
 Quart==0.20.0
 requests==2.33.1
 pycryptodome==3.23.0
-Hypercorn==0.18.0
+hypercorn==0.18.0
+google-cloud-firestore==2.20.0
+pymongo[srv]==4.10.1
