@@ -1316,7 +1316,22 @@ async def start_spam():
     result = await api.process_spam_command_multi(target_ids, duration, client_id)
     return jsonify({"status": "success", "result": result})
 
-from quart import render_template
+import os
+from quart import render_template, send_from_directory
+
+@app.route('/favicon.png')
+async def favicon_png():
+    return await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+
+@app.route('/logo.png')
+async def logo_png():
+    return await send_from_directory(os.path.join(app.root_path, 'website'), 'logo.png')
+
+@app.route('/favicon.ico')
+async def favicon_ico():
+    return await send_from_directory(os.path.join(app.root_path, 'website'), 'favicon.png')
+
+
 
 @app.route('/')
 async def home():
