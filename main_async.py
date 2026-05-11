@@ -255,22 +255,26 @@ class TargetManager:
                     last_check = health.get('last_check', 0)
                     
                 # Skip if too many errors
-                if error_count > 10:
+                if error_count > 15: # Increased threshold but we still skip
                     skipped.append((account_id, "too many errors"))
                     continue
                 
-                # Skip if stale connection
-                if asyncio.get_event_loop().time() - last_check > 120:
-                    skipped.append((account_id, "stale connection"))
-                    continue
-                    
                 # Check writer availability
-                if not (hasattr(client, 'CliEnts2_writer') and client.CliEnts2_writer):
+                writer = getattr(client, 'CliEnts2_writer', None)
+                if not writer:
                     skipped.append((account_id, "no writer"))
                     continue
+                
                 if not (hasattr(client, 'key') and client.key):
                     skipped.append((account_id, "no key"))
                     continue
+
+                # Basic writer status check if possible
+                try:
+                    if writer.is_closing():
+                        skipped.append((account_id, "writer closing"))
+                        continue
+                except: pass
                     
                 healthy.append((account_id, client))
         
@@ -289,6 +293,10 @@ class TargetManager:
                 await client.CliEnts2_writer.drain()
                 await asyncio.sleep(0.1)  # Small delay after openroom
             except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError) as e:
+                # Mark writer as None to trigger reconnection and skip in rotation
+                client.CliEnts2_writer = None
+                async with metrics_lock:
+                    performance_metrics['errors_count'] += 1
                 return {"success": False, "sent": 0, "reason": f"openroom failed: {type(e).__name__}"}
             
             # Send batch with interval
@@ -303,7 +311,10 @@ class TargetManager:
                         await asyncio.sleep(interval)
                         
                 except (BrokenPipeError, ConnectionResetError, OSError) as e:
+                    client.CliEnts2_writer = None # Connection lost during batch
                     failed_reason = f"connection error on send {i+1}: {type(e).__name__}"
+                    async with metrics_lock:
+                        performance_metrics['errors_count'] += 1
                     break
                 except Exception as e:
                     failed_reason = f"error on send {i+1}: {str(e)[:50]}"
@@ -2322,12 +2333,15 @@ class FF_CLient:
             try:
                 data = await reader.read(99999)
                 if not data:
+                    log(f" 🔌 Secondary connection lost for {self.id}")
                     break
                 if '0500' in data.hex()[0:4] and len(data.hex()) > 30:
                     self.packet = json.loads(DeCode_PackEt(f'08{data.hex().split("08", 1)[1]}'))
                     self.AutH = self.packet['5']['data']['7']['data']
             except:
                 break
+        
+        self.CliEnts2_writer = None
                 
     async def Connect_SerVer(self, Token, tok, host, port, key, iv, host2, port2):
         self.AutH_ToKen_0115 = tok
@@ -2367,19 +2381,32 @@ class FF_CLient:
         async def connection_monitor():
             while True:
                 try:
-                    # Check first socket
-                    data = await reader.read(1024)
-                    if not data: break
+                    # Check first socket (blocking read with timeout to allow checking writer states)
+                    try:
+                        data = await asyncio.wait_for(reader.read(1024), timeout=5.0)
+                        if data == b'': 
+                            log(f" 🔌 Primary connection lost for {self.id}")
+                            break
+                    except asyncio.TimeoutError:
+                        pass # Just move to writer checks
                     
+                    # Check writer states - if send_batch_from_account nullified them due to BrokenPipe
+                    if self.CliEnts_writer is None or getattr(self, 'CliEnts2_writer', None) is None:
+                        log(f" 🔌 Detected null writer for {self.id}, triggering full reconnect")
+                        break
+
                     # Check second socket if it's ready
-                    if hasattr(self, 'CliEnts2_reader'):
+                    if hasattr(self, 'CliEnts2_reader') and self.CliEnts2_reader:
                         try:
                             # Non-blocking check for second socket
                             data2 = await asyncio.wait_for(self.CliEnts2_reader.read(1024), timeout=0.1)
-                            if data2 == b'': break
+                            if data2 == b'': 
+                                log(f" 🔌 Secondary reader closed for {self.id}")
+                                break
                         except asyncio.TimeoutError:
                             pass
                 except Exception as e:
+                    log(f" ⚠️ Connection monitor error for {self.id}: {e}")
                     break
             
             # Connection lost
