@@ -26,6 +26,18 @@ BASE_DIR = os.environ.get('DATA_DIR', os.path.dirname(os.path.abspath(__file__))
 USER_DATA_FILE = os.path.join(BASE_DIR, 'user.json')
 USER_DB_LOADED = False # Safety flag
 
+# Simple file logging
+def log(msg):
+    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    formatted_msg = f"[{timestamp}] {msg}"
+    sys.stdout.write(formatted_msg + "\n")
+    sys.stdout.flush()
+    try:
+        with open("bot.log", "a", encoding="utf-8") as f:
+            f.write(formatted_msg + "\n")
+    except:
+        pass
+
 # Firestore Initialization
 db = None
 if firestore:
@@ -58,18 +70,6 @@ if MongoClient and mongo_uri:
         log(f"🍃 MongoDB initialized successfully (DB: {db_name}).")
     except Exception as e:
         log(f"⚠️ Failed to initialize MongoDB: {e}")
-
-# Simple file logging
-def log(msg):
-    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-    formatted_msg = f"[{timestamp}] {msg}"
-    sys.stdout.write(formatted_msg + "\n")
-    sys.stdout.flush()
-    try:
-        with open("bot.log", "a", encoding="utf-8") as f:
-            f.write(formatted_msg + "\n")
-    except:
-        pass
 
 # Global variables - All locks converted to asyncio.Lock
 connected_clients = {}
