@@ -14,13 +14,13 @@
     <meta property="og:type" content="website">
     <meta property="og:title" content="HUKEX - Operations Dashboard">
     <meta property="og:description" content="Manage your operations with precision using the official HUKEX dashboard.">
-    <meta property="og:image" content="/logo.png">
+    <meta property="og:image" content="">
 
     <!-- Twitter -->
     <meta property="twitter:card" content="summary_large_image">
     <meta property="twitter:title" content="HUKEX - Operations Dashboard">
     <meta property="twitter:description" content="Official HUKEX platform for network monitoring and management.">
-    <meta property="twitter:image" content="/logo.png">
+    <meta property="twitter:image" content="">
 
     <link rel="shortcut icon" href="/favicon.png?v=2" type="image/png">
     <link rel="icon" href="/favicon.png?v=2" type="image/png">
@@ -146,7 +146,7 @@
             pointer-events: none;
         }
 
-        .login-logo-row {
+        .login-title-row {
             display: flex;
             align-items: center;
             justify-content: center;
@@ -341,8 +341,8 @@
             background: linear-gradient(90deg, transparent, var(--primary), transparent);
         }
 
-        /* ── LOGO / GLITCH TITLE ───────────────────────── */
-        .logo-wrap {
+        /* ── TITLE / GLITCH ───────────────────────── */
+        .title-wrap {
             display: flex;
             align-items: center;
             gap: 12px;
@@ -1051,10 +1051,8 @@
                     style="border-color: var(--danger); color: var(--danger); display: inline-block;">TRY AGAIN</a>
             </div>
             {% else %}
-            <!-- Logo row -->
-            <div class="login-logo-row" style="display: flex; flex-direction: column; align-items: center;">
-                <img src="/logo.png?v=2" alt="HUKEX"
-                    style="width: 60px; height: 60px; border-radius: 8px; border: 1px solid var(--primary); box-shadow: 0 0 20px rgba(0, 255, 65, 0.4); margin-bottom: 15px;">
+            <!-- Title row -->
+            <div class="login-title-row" style="display: flex; flex-direction: column; align-items: center;">
                 <div style="display: flex; align-items: center; gap: 10px;">
                     <h2>HUKEX</h2>
                     <span class="version-badge">v2.0</span>
@@ -1112,9 +1110,7 @@
         {% else %}
         <!-- ─── NAV ───────────────────────────────────── -->
         <div class="nav-header">
-            <div class="logo-wrap">
-                <img src="/logo.png?v=2" alt="LOGO"
-                    style="width: 38px; height: 38px; border-radius: 4px; border: 1px solid var(--primary); box-shadow: 0 0 10px rgba(0, 255, 65, 0.3);">
+            <div class="title-wrap">
                 <h1>HUKEX <span style="font-size: 0.8rem; letter-spacing: 1px;">// OPERATIONS</span></h1>
                 {% if is_admin %}
                 <div class="admin-badge">SYSADMIN</div>
