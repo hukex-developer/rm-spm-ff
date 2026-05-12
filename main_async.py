@@ -108,6 +108,8 @@ class TargetManager:
         self.recently_used_accounts = []  # List of recently used account IDs (circular buffer)
         self.max_recent_accounts = 5  # How many accounts to skip in rotation
         self.recent_lock = asyncio.Lock()
+        self.rotation_tracker_cleanup_interval = 3600  # Clean up old entries every hour
+        self.last_cleanup_time = asyncio.get_event_loop().time()
         
     async def add_target(self, target_id: str, duration_minutes: int = None, 
                          added_by: str = 'system', client_limits: dict = None) -> dict:
@@ -246,8 +248,20 @@ class TargetManager:
     
     async def update_account_rotation(self, account_id: str):
         """Update last used timestamp and add to recently used list"""
+        current_time = asyncio.get_event_loop().time()
+        
         async with self.rotation_lock:
-            self.account_rotation_tracker[account_id] = asyncio.get_event_loop().time()
+            self.account_rotation_tracker[account_id] = current_time
+            
+            # Periodic cleanup of old rotation tracker entries (older than 2 hours)
+            if current_time - self.last_cleanup_time > self.rotation_tracker_cleanup_interval:
+                cutoff_time = current_time - 7200  # 2 hours ago
+                old_entries = [acc_id for acc_id, timestamp in self.account_rotation_tracker.items() if timestamp < cutoff_time]
+                for acc_id in old_entries:
+                    del self.account_rotation_tracker[acc_id]
+                self.last_cleanup_time = current_time
+                if old_entries:
+                    log(f"🧹 Cleaned up {len(old_entries)} old rotation tracker entries")
         
         async with self.recent_lock:
             # Add to recently used (circular buffer behavior)
@@ -414,7 +428,7 @@ class TargetWorker:
     
     BATCH_SIZE = 10  # Requests per account batch
     BATCH_INTERVAL = 0.2  # Seconds between each request in batch
-    ROTATION_DELAY = 1.0  # Seconds after completing a batch before rotating
+    ROTATION_DELAY = 0  # Seconds after completing a batch before rotating (0 = immediate)
     CHECK_DURATION_INTERVAL = 10  # Check duration every N batches
     
     def __init__(self, target_id: str, duration_minutes: int = None, 
@@ -433,9 +447,13 @@ class TargetWorker:
         self.failed_batches = 0
         self.total_packets = 0
         self.current_account = None
-        self.accounts_used_in_rotation = []  # Track all accounts used
+        self.accounts_used_in_rotation = []  # Track all accounts used (limited to last 50)
+        self.accounts_used_set = set()  # Set for O(1) lookups
+        self.max_accounts_tracked = 50  # Limit to prevent unbounded growth
         self.last_batch_time = None
-        self.skipped_accounts = []  # Track skipped/disconnected accounts
+        self.skipped_accounts = []  # Track skipped/disconnected accounts (limited to last 50)
+        self.skipped_accounts_set = set()  # Set for O(1) lookups
+        self.max_skipped_tracked = 50  # Limit to prevent unbounded growth
         self.lock = asyncio.Lock()
         self._stop_event = asyncio.Event()
         self._pause_event = asyncio.Event()  # Set = running, Clear = paused
@@ -469,8 +487,13 @@ class TargetWorker:
                 if skipped:
                     async with self.lock:
                         for acc_id, reason in skipped:
-                            if acc_id not in [s[0] for s in self.skipped_accounts]:
+                            if acc_id not in self.skipped_accounts_set:
                                 self.skipped_accounts.append((acc_id, reason))
+                                self.skipped_accounts_set.add(acc_id)
+                                # Limit size to prevent unbounded growth
+                                if len(self.skipped_accounts) > self.max_skipped_tracked:
+                                    removed = self.skipped_accounts.pop(0)
+                                    self.skipped_accounts_set.discard(removed[0])
                                 log(f"⚠️ Target {self.target_id}: Skipped account {acc_id} ({reason})")
                 
                 if not healthy_accounts:
@@ -490,8 +513,13 @@ class TargetWorker:
                 
                 async with self.lock:
                     self.current_account = account_id
-                    if account_id not in self.accounts_used_in_rotation:
+                    if account_id not in self.accounts_used_set:
                         self.accounts_used_in_rotation.append(account_id)
+                        self.accounts_used_set.add(account_id)
+                        # Limit size to prevent unbounded growth
+                        if len(self.accounts_used_in_rotation) > self.max_accounts_tracked:
+                            removed = self.accounts_used_in_rotation.pop(0)
+                            self.accounts_used_set.discard(removed)
                 
                 log(f"🎯 Target {self.target_id}: Selected account {account_id} "
                     f"(rotation #{len(self.accounts_used_in_rotation)})")
@@ -528,9 +556,10 @@ class TargetWorker:
                 if self.total_batches % 5 == 0:
                     healthy_count = len(healthy_accounts)
                     skipped_count = len(self.skipped_accounts)
+                    used_count = len(self.accounts_used_in_rotation)
                     log(f"📊 Target {self.target_id}: {self.total_packets} total packets sent, "
                         f"{self.successful_batches}/{self.total_batches} successful batches, "
-                        f"{healthy_count} healthy accounts, {skipped_count} skipped")
+                        f"{healthy_count} healthy accounts, {skipped_count} skipped, {used_count} unique used")
                 
                 # Rotation delay - wait before switching to next account
                 if not self._stop_event.is_set():
@@ -579,9 +608,9 @@ class TargetWorker:
                 "failed_batches": self.failed_batches,
                 "total_packets": self.total_packets,
                 "current_account": self.current_account,
-                "unique_accounts_used": len(self.accounts_used_in_rotation),
-                "accounts_used_list": self.accounts_used_in_rotation[-10:],
-                "skipped_accounts": len(self.skipped_accounts),
+                "unique_accounts_used": len(self.accounts_used_set),
+                "accounts_used_list": self.accounts_used_in_rotation[-10:],  # Last 10
+                "skipped_accounts": len(self.skipped_accounts_set),
                 "last_batch": self.last_batch_time.isoformat() if self.last_batch_time else None,
                 "last_batch_timestamp": int(self.last_batch_time.timestamp()) if self.last_batch_time else None
             }
@@ -2845,19 +2874,32 @@ async def StarT_SerVer():
     log("🔍 Starting 24/7 health monitoring")
     log("=" * 50)
     
-    # Start background tasks
+    # Start background tasks AFTER web server is ready
     asyncio.create_task(connection_health_monitor())
     asyncio.create_task(auto_restart_task())
-    
-    # Start account loading in background
     asyncio.create_task(background_account_loader())
     
     # Only run console listener if not on Render (headless server)
     if not os.environ.get('RENDER'):
         asyncio.create_task(console_input_listener())
     
-    # Start Quart app immediately
-    await app.run_task(host='0.0.0.0', port=port, debug=False)
+    # Start web server IMMEDIATELY - health check must respond quickly
+    try:
+        from hypercorn.config import Config
+        from hypercorn.asyncio import serve
+        
+        config = Config()
+        config.bind = [f"0.0.0.0:{port}"]
+        config.accesslog = None  # Disable access logging for performance
+        config.errorlog = None
+        config.loglevel = "ERROR"
+        
+        log(f"✅ Starting ASGI server with hypercorn on port {port}")
+        await serve(app, config)
+    except ImportError:
+        # Fallback to Quart's built-in server if hypercorn not available
+        log("⚠️ hypercorn not installed, using Quart's built-in server")
+        await app.run_task(host='0.0.0.0', port=port, debug=False)
 
 if __name__ == "__main__":
     try:
