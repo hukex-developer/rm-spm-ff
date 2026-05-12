@@ -1,5 +1,5 @@
 import os, psutil, sys, jwt, pickle, json, binascii, urllib3, xKEys, base64, re, socket, asyncio, secrets
-from datetime import datetime
+from datetime import datetime, timezone
 from protobuf_decoder.protobuf_decoder import Parser
 from quart import Quart, request, jsonify, render_template_string, redirect, session, make_response, render_template
 import aiohttp
@@ -28,7 +28,7 @@ USER_DB_LOADED = False # Safety flag
 
 # Simple file logging
 def log(msg):
-    timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    timestamp = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
     formatted_msg = f"[{timestamp}] {msg}"
     sys.stdout.write(formatted_msg + "\n")
     sys.stdout.flush()
@@ -112,8 +112,12 @@ class TargetManager:
         self.last_cleanup_time = asyncio.get_event_loop().time()
         
     async def add_target(self, target_id: str, duration_minutes: int = None, 
-                         added_by: str = 'system', client_limits: dict = None) -> dict:
-        """Add a new target or update existing target's duration"""
+                         added_by: str = 'system', client_limits: dict = None,
+                         mode: str = 'add') -> dict:
+        """Add a new target or update existing target's duration.
+        mode='add' will add to existing duration.
+        mode='set' will overwrite existing duration.
+        """
         async with self.target_lock:
             if target_id in self.targets:
                 # Additive/Subtractive logic
@@ -123,11 +127,11 @@ class TargetManager:
                     worker.duration_minutes = None
                     msg = f"Target {target_id} updated to UNLIMITED duration"
                 else:
-                    if worker.duration_minutes is None:
-                        # If was unlimited, and we add time, it starts counting from NOW
+                    if mode == 'set' or worker.duration_minutes is None:
+                        # If setting absolute or was unlimited, it starts counting from NOW
                         worker.duration_minutes = duration_minutes
-                        worker.start_time = datetime.now()
-                        msg = f"Target {target_id} (previously unlimited) set to {duration_minutes} min duration"
+                        worker.start_time = datetime.now(timezone.utc)
+                        msg = f"Target {target_id} set to {duration_minutes} min duration"
                     else:
                         # Standard additive/subtractive
                         worker.duration_minutes += duration_minutes
@@ -144,16 +148,8 @@ class TargetManager:
                 if not worker.active:
                     worker.active = True
                     worker._stop_event.clear()
-                    # Optional: reset statistics or start_time? 
-                    # User likely wants to "Resume" with the remaining time if any.
                     if worker.duration_minutes and worker.duration_minutes > 0:
-                       # If it was stopped, we might want to refresh start_time to now 
-                       # so duration logic starts from beginning of resume?
-                       # Or keep it? The user said "Resume", so let's keep original progress 
-                       # but maybe just refresh start_time so 'elapsed' is reset?
-                       # Actually, if they resume, they probably want the full duration again or just to continue.
-                       # Let's refresh start_time so the 5 minute duration starts NOW again.
-                       worker.start_time = datetime.now()
+                       worker.start_time = datetime.now(timezone.utc)
                     
                     asyncio.create_task(worker.run_rotation(self))
                     log(f"♻️ TARGET RESTARTED: {target_id}")
@@ -223,7 +219,7 @@ class TargetManager:
             if worker.paused:
                 return {"status": "error", "message": f"Target {target_id} is already paused"}
             worker.paused = True
-            worker.pause_start_time = datetime.now()
+            worker.pause_start_time = datetime.now(timezone.utc)
             worker._pause_event.clear()  # block the loop
             log(f"⏸️ TARGET PAUSED: {target_id}")
             return {"status": "success", "message": f"Target {target_id} paused"}
@@ -238,10 +234,10 @@ class TargetManager:
                 return {"status": "error", "message": f"Target {target_id} is not paused"}
             # Accumulate elapsed before resuming
             if worker.pause_start_time:
-                worker.paused_elapsed += (datetime.now() - worker.pause_start_time).total_seconds()
+                worker.paused_elapsed += (datetime.now(timezone.utc) - worker.pause_start_time).total_seconds()
             worker.paused = False
             worker.pause_start_time = None
-            worker.start_time = datetime.now()  # reset so future elapsed calc is from now
+            worker.start_time = datetime.now(timezone.utc)  # reset so future elapsed calc is from now
             worker._pause_event.set()  # unblock the loop
             log(f"▶️ TARGET RESUMED: {target_id}")
             return {"status": "success", "message": f"Target {target_id} resumed"}
@@ -437,7 +433,7 @@ class TargetWorker:
         self.duration_minutes = duration_minutes
         self.added_by = added_by
         self.client_limits = client_limits or {}
-        self.start_time = datetime.now()
+        self.start_time = datetime.now(timezone.utc)
         self.active = True
         self.paused = False
         self.paused_elapsed = 0  # seconds of elapsed time accumulated before pauses
@@ -476,7 +472,7 @@ class TargetWorker:
                 batch_counter += 1
                 if self.duration_minutes and batch_counter % self.CHECK_DURATION_INTERVAL == 0:
                     # Use paused_elapsed to correctly track real running time
-                    running_seconds = self.paused_elapsed + (datetime.now() - self.start_time).total_seconds()
+                    running_seconds = self.paused_elapsed + (datetime.now(timezone.utc) - self.start_time).total_seconds()
                     if running_seconds >= self.duration_minutes * 60:
                         log(f"⏰ Target {self.target_id} duration expired ({self.duration_minutes} min)")
                         break
@@ -534,7 +530,7 @@ class TargetWorker:
                 # Update stats
                 async with self.lock:
                     self.total_batches += 1
-                    self.last_batch_time = datetime.now()
+                    self.last_batch_time = datetime.now(timezone.utc)
                     
                     if result.get('success'):
                         self.successful_batches += 1
@@ -593,7 +589,7 @@ class TargetWorker:
             if self.paused and self.pause_start_time:
                 running_seconds = self.paused_elapsed
             else:
-                running_seconds = self.paused_elapsed + (datetime.now() - self.start_time).total_seconds()
+                running_seconds = self.paused_elapsed + (datetime.now(timezone.utc) - self.start_time).total_seconds()
             return {
                 "target_id": self.target_id,
                 "active": self.active,
@@ -845,7 +841,7 @@ async def _rmPkt(ruid, k, v):
     return await _pk((await _pb({1: 1, 2: {1: ruid, 3: {}, 4: 1, 6: 'en'}})).hex(), '0E15', k, v)
 
 def _tdiff(ts):
-    d = int((datetime.now() - datetime.fromtimestamp(ts)).total_seconds())
+    d = int((datetime.now(timezone.utc) - datetime.fromtimestamp(ts, tz=timezone.utc)).total_seconds())
     return f"{(abs(d) % 3600) // 60:02}:{abs(d) % 60:02}"
 
 def _pStatus(pkt):
@@ -907,7 +903,7 @@ async def _scan(buf, k, v):
 
 async def _mkLogin(oid, atk):
     return await _pb({
-        3: str(datetime.now())[:-7], 4: 'free fire', 5: 1, 7: '1.123.1',
+        3: str(datetime.now(timezone.utc))[:-7], 4: 'free fire', 5: 1, 7: '1.123.1',
         8: 'Android OS 9 / API-28 (PQ3B.190801.10101846/G9650ZHU2ARC6)',
         9: 'handheld', 10: 'MTN/Spacetel', 11: 'WIFI', 12: 10, 13: 500, 14: '324',
         15: 'arm64-v8a,armeabi-v7a,armeabi', 16: 2, 19: 1, 20: 1,
@@ -1066,7 +1062,7 @@ class AutoSpamWatcher:
             if self.target_id not in active_spam_targets:
                 active_spam_targets[self.target_id] = {
                     'active': True,
-                    'start_time': datetime.now(),
+                    'start_time': datetime.now(timezone.utc),
                     'auto_mode': True
                 }
                 asyncio.create_task(send_spam_from_all_accounts(self.target_id))
@@ -1116,18 +1112,32 @@ class SimpleAPI:
             result = await target_manager.add_target(
                 target_id=target_id,
                 duration_minutes=duration_minutes,
-                added_by=client_id
+                added_by=client_id,
+                mode='add'
             )
             
             # Also add to legacy system for backward compatibility
             async with active_spam_lock:
-                active_spam_targets[target_id] = {
-                    'active': True,
-                    'start_time': datetime.now(),
-                    'duration': duration_minutes,
-                    'auto_mode': False,
-                    'added_by': client_id
-                }
+                if target_id not in active_spam_targets:
+                    active_spam_targets[target_id] = {
+                        'active': True,
+                        'start_time': datetime.now(timezone.utc),
+                        'duration': duration_minutes,
+                        'auto_mode': False,
+                        'added_by': client_id
+                    }
+                else:
+                    # Target already exists, keep the original added_by but update other fields
+                    info = active_spam_targets[target_id]
+                    info['active'] = True
+                    # duration update for legacy map (match additive behavior of TargetManager default)
+                    if duration_minutes is None:
+                        info['duration'] = None
+                    elif info.get('duration') is not None:
+                        info['duration'] += duration_minutes
+                    else:
+                        info['duration'] = duration_minutes
+                        info['start_time'] = datetime.now(timezone.utc)
             
             return result
             
@@ -1289,7 +1299,7 @@ async def spam_worker(target_id, duration_minutes=None):
             info = active_spam_targets[target_id]
             dur = info.get('duration')
             if dur:
-                elapsed = (datetime.now() - info['start_time']).total_seconds()
+                elapsed = (datetime.now(timezone.utc) - info['start_time']).total_seconds()
                 if elapsed >= dur * 60:
                     log(f"⏰ Duration reached for {target_id}. Auto-stopping.")
                     del active_spam_targets[target_id]
@@ -1501,7 +1511,7 @@ async def start_spam():
         if user_role == 'USER' or not user_role:
             log(f"🛡️ Applying FREE limits for USER: {client_id}")
             # Daily target count limit (50)
-            today = datetime.now().strftime('%Y-%m-%d')
+            today = datetime.now(timezone.utc).strftime('%Y-%m-%d')
             usage = limits.get('daily_usage', {'date': '', 'count': 0})
             if usage.get('date') != today:
                 usage = {'date': today, 'count': 0}
@@ -1538,7 +1548,7 @@ async def start_spam():
         mx_daily = limits.get('max_targets_per_day')
         if mx_daily is not None:
             daily_usg = limits.get('daily_usage', {'date': '', 'count': 0})
-            today_str = datetime.now().strftime('%Y-%m-%d')
+            today_str = datetime.now(timezone.utc).strftime('%Y-%m-%d')
             if daily_usg['date'] != today_str:
                 daily_usg = {'date': today_str, 'count': 0}
             if daily_usg['count'] >= mx_daily:
@@ -1548,7 +1558,7 @@ async def start_spam():
     if not is_admin:
         limits = approved_users.get(client_id, {})
         daily_usg = limits.get('daily_usage', {'date': '', 'count': 0})
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = datetime.now(timezone.utc).strftime('%Y-%m-%d')
         if daily_usg['date'] != today_str:
             daily_usg = {'date': today_str, 'count': 0}
         daily_usg['count'] += 1
@@ -1768,8 +1778,8 @@ async def google_login():
         expiry_str = limits.get('access_expiry')
         if expiry_str:
             try:
-                expiry_dt = datetime.fromisoformat(expiry_str)
-                if datetime.now() > expiry_dt:
+                expiry_dt = datetime.fromisoformat(expiry_str).replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) > expiry_dt:
                     if email in approved_users:
                         del approved_users[email]
                     user_messages[email] = "Your temporary access period has expired. Please contact the administrator."
@@ -1787,7 +1797,7 @@ async def google_login():
             pending_approvals[email] = {
                 'name': user_info.get('name'),
                 'picture': user_info.get('picture'),
-                'time': datetime.now().isoformat()
+                'time': datetime.now(timezone.utc).isoformat()
             }
             log(f"🕒 Access request logged: {email}")
             
@@ -2319,23 +2329,19 @@ async def edit_duration():
         return jsonify({"status": "error", "message": "Invalid duration"})
 
     # Update through TargetManager for worker synchronization
-    tm_result = await target_manager.add_target(target_uid, new_duration, added_by=client_id)
+    tm_result = await target_manager.add_target(target_uid, new_duration, added_by=client_id, mode='set')
     
     # Update legacy active_spam_targets for consistency
     async with active_spam_lock:
         if target_uid in active_spam_targets:
             info = active_spam_targets[target_uid]
+            # No owner check here since it's /api/edit_duration usually for admins or owners according to dashboard logic
+            # but let's keep the is_admin / owner check if it was intended
             if not is_admin and info.get('added_by') != client_id:
                 return jsonify({"status": "error", "message": "Permission denied"})
             
-            # In TargetManager we made it additive, so we should sync that here
-            worker_info = await target_manager.get_target_info(target_uid)
-            if worker_info:
-                info['duration'] = worker_info.get('duration_minutes')
-                # Note: We don't necessarily reset start_time in legacy if we want to match worker exactly
-            else:
-                info['duration'] = new_duration
-                info['start_time'] = datetime.now()
+            info['duration'] = new_duration
+            info['start_time'] = datetime.now(timezone.utc) # reset for absolute timing
 
     return jsonify(tm_result)
 
@@ -2675,8 +2681,8 @@ class FF_CLient:
             'X-Unity-Version': '2022.3.47f1',
             'ReleaseVersion': 'OB53',
             'Content-Type': 'application/x-www-form-urlencoded',
+            #'Content-Length': '928',  # This should be dynamic based on payload size
             'X-GA': 'v1 1',
-            'Content-Length': '928',
             'User-Agent': 'UnityPlayer/2022.3.47f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)',
             'Host': 'loginbp.ggpolarbear.com',
             'Connection': 'Keep-Alive',
@@ -2695,14 +2701,17 @@ class FF_CLient:
             encoded_data = EnC_AEs(hex_data)
             
             if not all(c in '0123456789abcdefABCDEF' for c in encoded_data):
-                log(" Invalid hex output from EnC_AEs, using alternative encoding")
-                encoded_data = hex_data
-            
-            PaYload = bytes.fromhex(encoded_data)
+                log(" Invalid hex output from EnC_AEs, using raw data")
+                PaYload = dT
+            else:
+                PaYload = bytes.fromhex(encoded_data)
         except Exception as e:
             log(f" Error in encoding: {e}")
             PaYload = dT
         
+        # Set dynamic Content-Length
+        HeadErs['Content-Length'] = str(len(PaYload))
+
         try:
             def do_post():
                 return requests.post(UrL, headers=HeadErs, data=PaYload, verify=False, timeout=30)
@@ -2717,15 +2726,20 @@ class FF_CLient:
                     ip, port, ip2, port2 = await self.GeT_LoGin_PorTs(JwT_ToKen, PaYload)
                     return JwT_ToKen, key, iv, combined_timestamp, ip, port, ip2, port2
                 except Exception as e:
+                    if "'8'" in str(e) or "8" in str(e):
+                        log(f" Account {self.id} NOT REGISTERED (Code 8) - Permanent Skip")
+                        return False # False = Critical signal to skip
                     log(f" Error parsing response: {e}")
                     await asyncio.sleep(5)
                     return await self.ToKen_GeneRaTe(Access_ToKen, Access_Uid)
             else:
                 log(f" Error in ToKen_GeneRaTe, status: {ResPonse.status_code}")
-                # Log body for 400 errors to help debugging
-                if ResPonse.status_code == 400:
-                    log(f" Response body: {ResPonse.text}")
-                await asyncio.sleep(5)
+                # Handle rate limits properly
+                if ResPonse.status_code == 429:
+                    log(" Rate limited (429), waiting 30s...")
+                    await asyncio.sleep(30)
+                else:
+                    await asyncio.sleep(5)
                 return await self.ToKen_GeneRaTe(Access_ToKen, Access_Uid)
         except Exception as e:
             log(f" Error in ToKen_GeneRaTe request: {e}")
@@ -2735,12 +2749,16 @@ class FF_CLient:
     async def Get_FiNal_ToKen_0115(self):
         try:
             result = await self.Guest_GeneRaTe(self.id, self.password)
+            if result is False:
+                return False # Propagate skip
             if not result:
                 log(" Failed to get tokens, retrying...")
                 await asyncio.sleep(5)
                 return await self.Get_FiNal_ToKen_0115()
                 
             token, key, iv, Timestamp, ip, port, ip2, port2 = result
+            
+            if token is False: return False # Skip signal
             
             if not all([ip, port, ip2, port2]):
                 log(" Failed to get ports, retrying...")
@@ -2839,7 +2857,10 @@ async def start_account(account):
         async with login_semaphore:
             # Add timeout to prevent hanging
             try:
-                await asyncio.wait_for(client.Get_FiNal_ToKen_0115(), timeout=60)
+                result = await asyncio.wait_for(client.Get_FiNal_ToKen_0115(), timeout=60)
+                if result is False:
+                    log(f" Account {account['id']} skipped (likely not registered)")
+                    return # Exit task, do not retry
                 log(f"✅ Account {account['id']} successfully logged in and ready.")
             except asyncio.TimeoutError:
                 log(f"❌ Timeout connecting account {account['id']}. Retrying...")
