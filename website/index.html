@@ -865,6 +865,11 @@
             animation: fadeIn 0.3s ease-out;
         }
 
+        #actionModal {
+            z-index: 3000;
+            /* Ensure confirmation popup is on top of edit modal */
+        }
+
         .modal-card {
             background: rgba(2, 4, 8, 0.95);
             border: 1px solid var(--border);
