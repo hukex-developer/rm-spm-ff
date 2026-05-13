@@ -1261,6 +1261,11 @@
                     '∞'|safe)) }}
                 </div>
             </div>
+            <div class="metric-card" style="border-color: rgba(0, 255, 65, 0.1);">
+                <div class="metric-label" style="color:var(--text-dim);">Active Bots</div>
+                <div class="metric-value" id="connectionsCount"
+                    style="font-size: 1.1rem; margin-top:8px; color: var(--primary);">--</div>
+            </div>
         </div>
         {% endif %}
         {% endif %}
@@ -1886,9 +1891,14 @@
                         }
 
                         const m = d.metrics;
-                        document.getElementById('memoryUsage').textContent = m.memory_usage + '%';
-                        document.getElementById('cpuUsage').textContent = m.cpu_usage + '%';
-                        document.getElementById('connectionsCount').textContent = m.active_connections;
+                        const memEl = document.getElementById('memoryUsage');
+                        if (memEl) memEl.textContent = m.memory_usage + '%';
+
+                        const cpuEl = document.getElementById('cpuUsage');
+                        if (cpuEl) cpuEl.textContent = m.cpu_usage + '%';
+
+                        const connEl = document.getElementById('connectionsCount');
+                        if (connEl) connEl.textContent = m.active_connections;
                     }).catch(console.error);
             }
 
