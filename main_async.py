@@ -1751,7 +1751,7 @@ async def home():
             return await render_template('index.html', user=None, is_admin=False,
                 google_client_id=GOOGLE_CLIENT_ID, banned=True)
         
-        is_admin = (email == ADMIN_EMAIL)
+        is_admin = is_user_admin(email)
         # Fetch limits and access_expiry for current user to pass to template
         limits = approved_users.get(email, {})
         access_expiry = limits.get('access_expiry')
@@ -1880,7 +1880,7 @@ async def waiting_room():
 @app.route('/admin')
 async def admin_panel():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '').lower()):
         return "<h1 style='color:red; text-align:center; margin-top:50px;'>ACCESS DENIED: Administrator Privileges Required.</h1>"
     resp = await make_response(await render_template('admin.html'))
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -1915,7 +1915,8 @@ async def google_login():
         }
         
         # Handle approval queue
-        if email != ADMIN_EMAIL and email not in approved_users:
+        is_admin = is_user_admin(email)
+        if not is_admin and email not in approved_users:
             pending_approvals[email] = {
                 'name': user_info.get('name'),
                 'picture': user_info.get('picture'),
