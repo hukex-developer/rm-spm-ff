@@ -60,7 +60,8 @@ if firestore:
 # MongoDB Initialization (can be used for Firestore MongoDB API)
 mongo_client = None
 mongo_db = None
-mongo_uri = os.environ.get('MONGO_URI')
+USER_MONGO_URI = "mongodb://hukex:Vw-1yJZQnxZOY43Mx55YQv1p_k5jxsT37_MrwOPgvJeJU_QI@e1ca569e-f924-4120-a70c-657d36b4d459.nam5.firestore.goog:443/ff-bot-hukex-db?loadBalanced=true&tls=true&authMechanism=SCRAM-SHA-256&retryWrites=false"
+mongo_uri = os.environ.get('MONGO_URI', USER_MONGO_URI)
 if MongoClient and mongo_uri:
     try:
         mongo_client = MongoClient(mongo_uri)
@@ -110,6 +111,114 @@ class TargetManager:
         self.recent_lock = asyncio.Lock()
         self.rotation_tracker_cleanup_interval = 3600  # Clean up old entries every hour
         self.last_cleanup_time = asyncio.get_event_loop().time()
+        self.TARGETS_DATA_FILE = os.path.join(BASE_DIR, 'targets.json')
+
+    async def save_targets(self):
+        """Save active targets to persistence storage"""
+        targets_to_save = []
+        async with self.target_lock:
+            for tid, worker in self.targets.items():
+                stats = await worker.get_stats()
+                targets_to_save.append({
+                    'target_id': stats['target_id'],
+                    'duration_minutes': stats['duration_minutes'],
+                    'added_by': stats['added_by'],
+                    'start_time': stats['start_time'],
+                    'paused_elapsed': stats['paused_elapsed'] if 'paused_elapsed' in stats else worker.paused_elapsed,
+                    'paused': stats['paused']
+                })
+
+        data = {'targets': targets_to_save}
+
+        # Save to MongoDB if available
+        if mongo_db is not None:
+            try:
+                mongo_db.settings.replace_one({'_id': 'active_targets'}, data, upsert=True)
+            except Exception as e:
+                log(f"⚠️ Error saving targets to MongoDB: {e}")
+
+        # Save to Firestore if available
+        if db is not None:
+            try:
+                db.collection('settings').document('active_targets').set(data)
+            except Exception as e:
+                log(f"⚠️ Error saving targets to Firestore: {e}")
+
+        # Always save locally as backup
+        try:
+            with open(self.TARGETS_DATA_FILE, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=4)
+        except Exception as e:
+            log(f"⚠️ Error saving local targets backup: {e}")
+
+    async def load_targets(self):
+        """Load and recover targets from persistence storage"""
+        data = None
+        
+        # 1. Try MongoDB
+        if mongo_db is not None:
+            try:
+                doc = mongo_db.settings.find_one({'_id': 'active_targets'})
+                if doc: data = doc
+            except: pass
+
+        # 2. Try Firestore
+        if not data and db is not None:
+            try:
+                doc_ref = db.collection('settings').document('active_targets')
+                doc = doc_ref.get()
+                if doc.exists: data = doc.to_dict()
+            except: pass
+
+        # 3. Try Local
+        if not data and os.path.exists(self.TARGETS_DATA_FILE):
+            try:
+                with open(self.TARGETS_DATA_FILE, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+            except: pass
+
+        if not data or 'targets' not in data:
+            log("ℹ️ No saved targets found to recover.")
+            return
+
+        now = datetime.now(timezone.utc)
+        recovered_count = 0
+
+        for t in data['targets']:
+            try:
+                target_id = t['target_id']
+                duration_minutes = t['duration_minutes']
+                added_by = t['added_by']
+                start_time = datetime.fromisoformat(t['start_time'])
+                paused_elapsed = t.get('paused_elapsed', 0)
+                is_paused = t.get('paused', False)
+
+                # Calculate total elapsed time
+                elapsed_total_seconds = (now - start_time).total_seconds()
+                
+                if duration_minutes is None:
+                    # Unlimited duration, always recover
+                    await self.add_target(target_id, None, added_by)
+                    if is_paused: await self.pause_target(target_id)
+                    recovered_count += 1
+                else:
+                    # Check if duration still remains
+                    remaining_seconds = (duration_minutes * 60) - (elapsed_total_seconds + paused_elapsed)
+                    if remaining_seconds > 0:
+                        # Recover with adjusted duration
+                        adjusted_duration = int(remaining_seconds / 60)
+                        if adjusted_duration < 1: adjusted_duration = 1 # Minimum 1 min
+                        
+                        await self.add_target(target_id, adjusted_duration, added_by, mode='set')
+                        if is_paused: await self.pause_target(target_id)
+                        recovered_count += 1
+                    else:
+                        log(f"⏰ Saved target {target_id} has already expired.")
+            except Exception as e:
+                log(f"⚠️ Error recovering target {t.get('target_id')}: {e}")
+
+        if recovered_count > 0:
+            log(f"♻️ Successfully recovered {recovered_count} targets.")
         
     async def add_target(self, target_id: str, duration_minutes: int = None, 
                          added_by: str = 'system', client_limits: dict = None,
@@ -154,6 +263,7 @@ class TargetManager:
                     asyncio.create_task(worker.run_rotation(self))
                     log(f"♻️ TARGET RESTARTED: {target_id}")
 
+                asyncio.create_task(self.save_targets())
                 return {
                     "status": "success", 
                     "message": msg,
@@ -171,6 +281,7 @@ class TargetManager:
             log(f"🎯 TARGET ADDED/RESTARTED: {target_id} (by {added_by})")
             log(f"📊 Active targets: {len(self.targets)}")
             
+            asyncio.create_task(self.save_targets())
             return {
                 "status": "success", 
                 "message": f"Target {target_id} started with progressive rotation",
@@ -191,6 +302,7 @@ class TargetManager:
             log(f"🛑 TARGET REMOVED: {target_id} (by {removed_by})")
             log(f"📊 Active targets: {len(self.targets)}")
             
+            asyncio.create_task(self.save_targets())
             return {"status": "success", "message": f"Target {target_id} removed"}
     
     async def get_active_targets(self) -> list:
@@ -222,6 +334,7 @@ class TargetManager:
             worker.pause_start_time = datetime.now(timezone.utc)
             worker._pause_event.clear()  # block the loop
             log(f"⏸️ TARGET PAUSED: {target_id}")
+            asyncio.create_task(self.save_targets())
             return {"status": "success", "message": f"Target {target_id} paused"}
 
     async def resume_target(self, target_id: str) -> dict:
@@ -240,6 +353,7 @@ class TargetManager:
             worker.start_time = datetime.now(timezone.utc)  # reset so future elapsed calc is from now
             worker._pause_event.set()  # unblock the loop
             log(f"▶️ TARGET RESUMED: {target_id}")
+            asyncio.create_task(self.save_targets())
             return {"status": "success", "message": f"Target {target_id} resumed"}
     
     async def update_account_rotation(self, account_id: str):
@@ -621,6 +735,14 @@ approved_users = set()      # set of approved Google email addresses
 pending_approvals = {}      # email -> {name, picture, time}
 user_messages = {}          # email -> customized message from admin
 logged_in_users = {}        # email -> {name, picture, last_seen (ISO str)}
+
+def is_user_admin(email):
+    """Check if a user has admin privileges"""
+    if not email: return False
+    email = email.lower()
+    if email == ADMIN_EMAIL: return True
+    user_info = approved_users.get(email, {})
+    return user_info.get('role') == 'ADMIN'
 
 def load_user_data():
     global banned_users, approved_users, pending_approvals, user_messages, logged_in_users, USER_DB_LOADED
@@ -1489,7 +1611,7 @@ async def start_spam():
             duration = int(duration_arg) if duration_arg else None
         except:
             duration = None
-    is_admin = (client_id.lower() == ADMIN_EMAIL)
+    is_admin = is_user_admin(client_id)
     
     if not target_id:
         return jsonify({"status": "error", "message": "Please enter user_id"})
@@ -2049,17 +2171,21 @@ async def get_metrics():
             total_spam = performance_metrics['total_spam_sent']
             errors = performance_metrics['errors_count']
         
+        # Get active targets count for everyone to see
+        active_targets_count = len(target_manager.targets)
+        
         metrics_data = {
             'memory_usage': round(memory.percent, 1),
             'cpu_usage': round(cpu, 1),
             'active_connections': active_connections,
             'total_spam_sent': total_spam,
-            'errors_count': errors
+            'errors_count': errors,
+            'active_targets_count': active_targets_count
         }
         
         user_email = session.get('user', {}).get('email', '').lower()
         user_info = approved_users.get(user_email, {})
-        is_admin = (user_email == ADMIN_EMAIL)
+        is_admin = is_user_admin(user_email)
         
         status = user_info.get('status', 'PENDING')
         if is_admin: status = 'ADMIN'
@@ -2082,7 +2208,7 @@ async def get_metrics():
 async def get_system():
     """Comprehensive system status including target manager stats - ADMIN ONLY"""
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     
     try:
@@ -2129,7 +2255,7 @@ async def get_system():
 @app.route('/api/users', methods=['GET'])
 async def get_users():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     users_list = []
     for email, info in logged_in_users.items():
@@ -2159,7 +2285,7 @@ async def get_users():
 @app.route('/api/ban', methods=['POST'])
 async def ban_user():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     target_email = (data or {}).get('email', '').lower()
@@ -2175,7 +2301,7 @@ async def ban_user():
 @app.route('/api/unban', methods=['POST'])
 async def unban_user():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     target_email = (data or {}).get('email', '').lower()
@@ -2188,7 +2314,7 @@ async def unban_user():
 @app.route('/api/approvals', methods=['GET'])
 async def get_approvals():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     
     apps = []
@@ -2204,7 +2330,7 @@ async def get_approvals():
 @app.route('/api/approve', methods=['POST'])
 async def approve_user():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     email = (data or {}).get('email', '').lower()
@@ -2249,7 +2375,7 @@ async def approve_user():
 @app.route('/api/reject', methods=['POST'])
 async def reject_user():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     email = (data or {}).get('email', '').lower()
@@ -2266,7 +2392,7 @@ async def reject_user():
 @app.route('/api/set_role', methods=['POST'])
 async def set_role():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     target_email = (data or {}).get('email', '').lower()
@@ -2283,7 +2409,7 @@ async def set_role():
 @app.route('/api/update_limits', methods=['POST'])
 async def update_limits():
     user = session.get('user')
-    if not user or user.get('email', '').lower() != ADMIN_EMAIL:
+    if not user or not is_user_admin(user.get('email', '')):
         return jsonify({"status": "error", "message": "Admin only"}), 403
     data = await request.get_json()
     target_email = (data or {}).get('email', '').lower()
@@ -2321,15 +2447,20 @@ async def edit_duration():
     target_uid = (data or {}).get('uid', '').strip()
     new_duration = (data or {}).get('duration')  # minutes, None = unlimited
     client_id = user.get('email', '').lower()
-    is_admin = (client_id == ADMIN_EMAIL)
+    is_admin = is_user_admin(client_id)
     
     try:
         new_duration = int(new_duration) if new_duration is not None else None
     except (TypeError, ValueError):
         return jsonify({"status": "error", "message": "Invalid duration"})
 
+    # Handle subtraction: if negative, treat as mode='add' to subtract from current
+    mode = 'set'
+    if new_duration is not None and new_duration < 0:
+        mode = 'add'
+    
     # Update through TargetManager for worker synchronization
-    tm_result = await target_manager.add_target(target_uid, new_duration, added_by=client_id, mode='set')
+    tm_result = await target_manager.add_target(target_uid, new_duration, added_by=client_id, mode=mode)
     
     # Update legacy active_spam_targets for consistency
     async with active_spam_lock:
@@ -2429,18 +2560,20 @@ async def console_input_listener():
             await asyncio.sleep(1)
 
 async def auto_restart_task():
-    """24/7 operation with enhanced monitoring"""
-    log('🔍 Starting 24/7 system monitor...')
+    """Auto restart bot every hour for stability"""
+    log('🔍 Starting auto-restart timer (1 hour)...')
     
-    while True:
-        await asyncio.sleep(60 * 60)
-        log('\n🔍 System Health Check...')
-        
-        async with metrics_lock:
-            log(f'📊 Memory: {performance_metrics["memory_usage"]:.1f}%')
-            log(f'📊 CPU: {performance_metrics["cpu_usage"]:.1f}%')
-                
-        log(' System health check completed')
+    await asyncio.sleep(60 * 60)
+    log('🔄 Auto-restarting bot for stability...')
+    
+    # Save targets and users before restart
+    try:
+        await target_manager.save_targets()
+        save_user_data()
+    except: pass
+    
+    # Restart the script
+    os.execv(sys.executable, ['python'] + sys.argv)
 
 # ==================== FF_CLIENT CLASS ====================
 
@@ -2896,6 +3029,7 @@ async def StarT_SerVer():
     log("=" * 50)
     
     # Start background tasks AFTER web server is ready
+    await target_manager.load_targets()
     asyncio.create_task(connection_health_monitor())
     asyncio.create_task(auto_restart_task())
     asyncio.create_task(background_account_loader())
