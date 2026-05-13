@@ -645,6 +645,17 @@
             /* Increased from 0.65 for better visibility of IDs */
         }
 
+        .target-item.expired-item {
+            border-left-color: var(--danger) !important;
+            border-color: rgba(255, 0, 60, 0.4) !important;
+            background: rgba(255, 0, 60, 0.08) !important;
+            box-shadow: 0 0 20px rgba(255, 0, 60, 0.15) !important;
+        }
+
+        .target-item.expired-item .uid-tag {
+            color: var(--danger) !important;
+        }
+
         .uid-tag {
             display: flex;
             align-items: center;
@@ -1579,7 +1590,8 @@
                                 durationStr = `<span class="user-badge" style="border-color: var(--primary); color: var(--primary); margin-left:8px;">♾️ Unlimited</span>`;
                             } else {
                                 const remSec = t.remaining_seconds;
-                                const remFmt = fmtHMS(remSec);
+                                const isExpired = (remSec !== null && remSec <= 0);
+                                const remFmt = isExpired ? 'TIME END' : fmtHMS(remSec);
                                 const color = (remSec !== null && remSec < 30) ? 'var(--danger)' : 'var(--warn)';
                                 durationStr = `<span class="user-badge" id="rem_${t.uid}" style="border-color: ${color}; color: ${color}; margin-left:8px;">⏳ ${remFmt}</span>`;
                             }
@@ -1606,8 +1618,10 @@
 
                             const pausedLabel = isPaused ? ' <span style="color:var(--warn);font-size:0.65rem;">⏸ PAUSED</span>' : '';
 
+                            const isExpired = (t.duration !== null && t.remaining_seconds <= 0);
+
                             return `
-                    <div class="target-item ${isActive ? '' : 'inactive'}">
+                    <div id="row_${t.uid}" class="target-item ${isActive ? '' : 'inactive'} ${isExpired ? 'expired-item' : ''}">
                         <span class="uid-tag">
                             <div class="status-dot" title="${t.status}"></div>
                             UID: ${t.uid} ${userBadge} ${durationStr}${pausedLabel}
@@ -1640,11 +1654,18 @@
                     const el = document.getElementById('rem_' + uid);
                     if (el) {
                         const sec = Math.floor(entry.remaining);
-                        const fmt = fmtHMS(sec);
+                        const isExpired = (sec <= 0);
+                        const fmt = isExpired ? 'TIME END' : fmtHMS(sec);
                         const color = sec < 30 ? 'var(--danger)' : 'var(--warn)';
                         el.style.color = color;
                         el.style.borderColor = color;
                         el.textContent = '⏳ ' + fmt;
+
+                        // Apply red style to row if expired
+                        if (isExpired) {
+                            const row = document.getElementById('row_' + uid);
+                            if (row) row.classList.add('expired-item');
+                        }
                     }
                 });
             }, 1000);
